@@ -85,8 +85,8 @@ function AuthScreen({ onAuthenticated }) {
         </div>
         <p className="text-center text-xs text-slate-400">
           {mode === 'login'
-            ? 'Apne Gmail aur Password se login karo — data wahi milega.'
-            : 'Naya account banao (Gmail, Password, Naam, DOB).'}
+            ? 'Sign in with your email and password to access your account.'
+            : 'Create your account with email, password, name, and date of birth.'}
         </p>
 
         <div className="grid grid-cols-2 gap-2 bg-slate-800 p-1 rounded-xl">
