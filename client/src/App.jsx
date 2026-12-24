@@ -1070,7 +1070,7 @@ export default function App() {
                   <h2 className="text-lg font-bold">Friends & Messages</h2>
                   {friends.length === 0 && (
                     <p className="text-sm text-slate-500 text-center mt-10">
-                      Abhi koi friend nahi hai. People tab se ya Unique ID se request bhejo!
+                      No friends yet. Send a request from People or by Unique ID!
                     </p>
                   )}
                   {friends.map((f) => {
