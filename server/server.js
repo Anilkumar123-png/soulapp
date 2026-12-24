@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
@@ -19,10 +19,14 @@ const io = new Server(server, {
 });
 
 const MONGODB_URI = process.env.MONGODB_URI || '';
+const JWT_SECRET = process.env.JWT_SECRET || 'change_this_secret_in_render';
 let dbReady = false;
 
 const userSchema = new mongoose.Schema({
   id: { type: String, unique: true, index: true },
+  email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
+  passwordHash: { type: String, default: '' },
+  dob: { type: String, default: '' },
   nickname: String,
   avatar: String,
   photo: String,
@@ -80,6 +84,63 @@ const dmMessages = new Map();
 const MATCH_DURATION = 180;
 const UID_REGEX = /^SOUL-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
+function base64Url(input) {
+  return Buffer.from(input).toString('base64url');
+}
+
+function signToken(payload) {
+  const header = base64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = base64Url(JSON.stringify({ ...payload, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
+  const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
+  return `${header}.${body}.${sig}`;
+}
+
+function verifyToken(token) {
+  try {
+    const [header, body, sig] = String(token || '').split('.');
+    if (!header || !body || !sig) return null;
+    const expected = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
+    if (sig !== expected) return null;
+    const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!data.exp || Date.now() > data.exp) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+function verifyPassword(password, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, originalHex] = stored.split(':');
+  const derived = crypto.scryptSync(password, salt, 64);
+  const original = Buffer.from(originalHex, 'hex');
+  if (derived.length !== original.length) return false;
+  return crypto.timingSafeEqual(derived, original);
+}
+
+function calcAgeFromDob(dob) {
+  if (!dob) return '';
+  const birth = new Date(dob);
+  if (Number.isNaN(birth.getTime())) return '';
+  const now = new Date();
+  let age = now.getFullYear() - birth.getFullYear();
+  const m = now.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age -= 1;
+  return age >= 0 ? String(age) : '';
+}
+
+function sanitizeUser(u) {
+  if (!u) return null;
+  const { passwordHash, socketId, ...safe } = u;
+  return safe;
+}
+
 function generateUniqueUserId() {
   for (let i = 0; i < 20; i++) {
     const raw = crypto.randomBytes(4).toString('hex').toUpperCase();
@@ -87,14 +148,6 @@ function generateUniqueUserId() {
     if (!users.has(candidate)) return candidate;
   }
   return `SOUL-${crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
-}
-
-function resolveUserId(incomingId) {
-  if (typeof incomingId === 'string') {
-    const normalized = incomingId.trim().toUpperCase();
-    if (UID_REGEX.test(normalized)) return normalized;
-  }
-  return generateUniqueUserId();
 }
 
 function getPairKey(a, b) {
@@ -174,12 +227,8 @@ function getFriendsOf(userId) {
   const list = [];
   for (const key of friendships) {
     const [a, b] = key.split('|');
-    if (a === userId && users.has(b) && !isBlockedEitherWay(userId, b)) {
-      list.push(users.get(b));
-    }
-    if (b === userId && users.has(a) && !isBlockedEitherWay(userId, a)) {
-      list.push(users.get(a));
-    }
+    if (a === userId && users.has(b) && !isBlockedEitherWay(userId, b)) list.push(sanitizeUser(users.get(b)));
+    if (b === userId && users.has(a) && !isBlockedEitherWay(userId, a)) list.push(sanitizeUser(users.get(a)));
   }
   return list;
 }
@@ -187,7 +236,7 @@ function getFriendsOf(userId) {
 function getPendingRequestsFor(userId) {
   return friendRequests
     .filter((r) => r.to === userId && r.status === 'pending' && !isBlockedEitherWay(r.from, r.to))
-    .map((r) => ({ ...r, fromUser: users.get(r.from) }));
+    .map((r) => ({ ...r, fromUser: sanitizeUser(users.get(r.from)) }));
 }
 
 function getUnreadCountsFor(userId) {
@@ -212,7 +261,7 @@ function emitSocialState(userId) {
 }
 
 function broadcastUsers() {
-  io.emit('users_updated', Array.from(users.values()));
+  io.emit('users_updated', Array.from(users.values()).map(sanitizeUser));
 }
 
 function clearUserFromQueue(socketId) {
@@ -231,20 +280,104 @@ function endRoom(roomId, reason = 'ended') {
   activeRooms.delete(roomId);
 }
 
+app.post('/api/auth/signup', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const nickname = String(req.body?.nickname || '').trim();
+    const dob = String(req.body?.dob || '').trim();
+    const gender = String(req.body?.gender || '').trim();
+
+    if (!email || !email.includes('@')) return res.status(400).json({ error: 'Valid Gmail/email chahiye' });
+    if (password.length < 6) return res.status(400).json({ error: 'Password kam se kam 6 characters ka ho' });
+    if (!nickname) return res.status(400).json({ error: 'Naam zaroori hai' });
+    if (!dob) return res.status(400).json({ error: 'DOB zaroori hai' });
+
+    const existing = Array.from(users.values()).find((u) => u.email === email);
+    if (existing) return res.status(409).json({ error: 'Ye Gmail pehle se registered hai, Login karo' });
+
+    const newUser = {
+      id: generateUniqueUserId(),
+      email,
+      passwordHash: hashPassword(password),
+      dob,
+      nickname,
+      avatar: req.body?.avatar || '✨',
+      photo: '',
+      bio: String(req.body?.bio || 'Hey there! Let us vibe ✨').trim(),
+      age: calcAgeFromDob(dob),
+      gender,
+      vibes: Array.isArray(req.body?.vibes) ? req.body.vibes.slice(0, 5) : [],
+      online: false,
+      lastSeen: Date.now(),
+      socketId: null,
+    };
+
+    users.set(newUser.id, newUser);
+    await persistUser(newUser);
+
+    const token = signToken({ userId: newUser.id });
+    return res.json({ token, user: sanitizeUser(newUser) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Signup failed' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const found = Array.from(users.values()).find((u) => u.email === email);
+
+    if (!found || !verifyPassword(password, found.passwordHash)) {
+      return res.status(401).json({ error: 'Gmail ya password galat hai' });
+    }
+
+    found.lastSeen = Date.now();
+    await persistUser(found);
+
+    const token = signToken({ userId: found.id });
+    return res.json({ token, user: sanitizeUser(found) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Login failed' });
+  }
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  const payload = verifyToken(token);
+  if (!payload?.userId) return res.status(401).json({ error: 'Unauthorized' });
+
+  const found = users.get(payload.userId);
+  if (!found) return res.status(404).json({ error: 'User nahi mila' });
+
+  return res.json({ user: sanitizeUser(found) });
+});
+
 io.on('connection', (socket) => {
   socket.on('register_profile', async (profile = {}) => {
-    const userId = resolveUserId(profile.id);
+    const payload = verifyToken(profile.token);
+    if (!payload?.userId || !users.has(payload.userId)) {
+      socket.emit('auth_required');
+      return;
+    }
+
+    const userId = payload.userId;
     const prev = users.get(userId);
+    const nextDob = profile.dob !== undefined ? String(profile.dob) : prev.dob || '';
     const cleanProfile = {
+      ...prev,
       id: userId,
       socketId: socket.id,
-      nickname: (profile.nickname || 'Anonymous').trim(),
-      avatar: profile.avatar || '✨',
-      photo: profile.photo !== undefined ? profile.photo : prev?.photo || '',
-      bio: (profile.bio || 'Hey there! Let us vibe ✨').trim(),
-      age: String(profile.age || ''),
-      gender: profile.gender || '',
-      vibes: Array.isArray(profile.vibes) ? profile.vibes.slice(0, 5) : prev?.vibes || [],
+      nickname: (profile.nickname || prev.nickname || 'Anonymous').trim(),
+      dob: nextDob,
+      avatar: profile.avatar || prev.avatar || '✨',
+      photo: profile.photo !== undefined ? profile.photo : prev.photo || '',
+      bio: (profile.bio !== undefined ? profile.bio : prev.bio || 'Hey there! Let us vibe ✨').trim(),
+      age: nextDob ? calcAgeFromDob(nextDob) : String(profile.age || prev.age || ''),
+      gender: profile.gender !== undefined ? profile.gender : prev.gender || '',
+      vibes: Array.isArray(profile.vibes) ? profile.vibes.slice(0, 5) : prev.vibes || [],
       online: true,
       lastSeen: Date.now(),
     };
@@ -253,7 +386,7 @@ io.on('connection', (socket) => {
     socketToUser.set(socket.id, userId);
     await persistUser(cleanProfile);
 
-    socket.emit('profile_saved', cleanProfile);
+    socket.emit('profile_saved', sanitizeUser(cleanProfile));
     emitSocialState(userId);
     broadcastUsers();
   });
@@ -277,13 +410,13 @@ io.on('connection', (socket) => {
         return;
       }
 
-      const partnerProfile = users.get(partner.userId);
+      const partnerProfile = sanitizeUser(users.get(partner.userId));
       const roomId = `room_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       socket.join(roomId);
       partnerSocket.join(roomId);
 
       socket.emit('match_found', { roomId, partner: partnerProfile });
-      partnerSocket.emit('match_found', { roomId, partner: me });
+      partnerSocket.emit('match_found', { roomId, partner: sanitizeUser(me) });
 
       let timeLeft = MATCH_DURATION;
       const timer = setInterval(() => {
@@ -326,7 +459,7 @@ io.on('connection', (socket) => {
   socket.on('send_friend_request', async ({ toUserId }) => {
     const fromUserId = socketToUser.get(socket.id);
     const targetId = typeof toUserId === 'string' ? toUserId.trim().toUpperCase() : '';
-    if (!fromUserId || !targetId || fromUserId === targetId || !users.has(targetId)) return;
+    if (!fromUserId || !UID_REGEX.test(targetId) || fromUserId === targetId || !users.has(targetId)) return;
     if (isBlockedEitherWay(fromUserId, targetId)) return;
 
     const pairKey = getPairKey(fromUserId, targetId);
