@@ -481,7 +481,7 @@ export default function App() {
       socket.emit('register_profile', cleanProfile);
       setStatusMsg('');
     } else {
-      setStatusMsg('Server reconnect hote hi profile sync ho jayegi.');
+      setStatusMsg('Profile will sync once the server reconnects.');
     }
   };
 
