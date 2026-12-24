@@ -356,7 +356,7 @@ export default function App() {
 
     newSocket.on('request_sent_ok', ({ toUserId }) => {
       setSentRequests((prev) => [...new Set([...prev, toUserId])]);
-      setStatusMsg(`Friend request bhej di: ${toUserId}`);
+      setStatusMsg(`Friend request sent to: ${toUserId}`);
     });
 
     newSocket.on('searching', () => {
