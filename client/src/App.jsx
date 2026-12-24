@@ -326,7 +326,7 @@ export default function App() {
 
     newSocket.on('connect_error', () => {
       setConnected(false);
-      setStatusMsg('Server se connect nahi ho pa raha. Backend check karo.');
+      setStatusMsg('Unable to reach the server. Please try again shortly.');
     });
 
     newSocket.on('disconnect', () => setConnected(false));
