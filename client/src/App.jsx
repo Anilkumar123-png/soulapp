@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import {
   Send,
@@ -18,27 +18,14 @@ import {
   ShieldBan,
   ZoomIn,
   Copy,
+  LogOut,
 } from 'lucide-react';
 
-const SOCKET_URL = 'http://localhost:5000';
+const API_BASE = (import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000').replace(/\/$/, '');
+const SOCKET_URL = API_BASE;
 const AVATARS = ['😎', '🦊', '🐼', '🚀', '🎧', '🌙', '🔥', '✨'];
 const VIBE_TAGS = ['Music', 'Late Night', 'Anime', 'Gaming', 'Travel', 'Deep Talks', 'Movies', 'Memes'];
 const UID_REGEX = /^SOUL-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
-
-function createClientUniqueId() {
-  const bytes = new Uint8Array(4);
-  crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
-  return `SOUL-${hex.slice(0, 4)}-${hex.slice(4, 8)}`;
-}
-
-function getOrCreateUserId() {
-  const stored = (localStorage.getItem('soul_user_id') || '').trim().toUpperCase();
-  if (UID_REGEX.test(stored)) return stored;
-  const fresh = createClientUniqueId();
-  localStorage.setItem('soul_user_id', fresh);
-  return fresh;
-}
 
 function formatLastSeen(ts) {
   if (!ts) return 'Offline';
@@ -51,31 +38,176 @@ function formatLastSeen(ts) {
   return `Last seen ${Math.floor(diffHr / 24)}d ago`;
 }
 
+function AuthScreen({ onAuthenticated }) {
+  const [mode, setMode] = useState('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [nickname, setNickname] = useState('');
+  const [dob, setDob] = useState('');
+  const [gender, setGender] = useState('Boy');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/signup';
+      const payload =
+        mode === 'login'
+          ? { email, password }
+          : { email, password, nickname, dob, gender };
+
+      const res = await fetch(`${API_BASE}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Authentication failed');
+
+      localStorage.setItem('soulapp_token', data.token);
+      onAuthenticated(data.token, data.user);
+    } catch (err) {
+      setError(err.message || 'Something went wrong');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-6 space-y-5">
+        <div className="flex items-center justify-center gap-2">
+          <Sparkles className="w-6 h-6 text-violet-400" />
+          <h1 className="text-2xl font-bold">SoulApp</h1>
+        </div>
+        <p className="text-center text-xs text-slate-400">
+          {mode === 'login'
+            ? 'Apne Gmail aur Password se login karo — data wahi milega.'
+            : 'Naya account banao (Gmail, Password, Naam, DOB).'}
+        </p>
+
+        <div className="grid grid-cols-2 gap-2 bg-slate-800 p-1 rounded-xl">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('login');
+              setError('');
+            }}
+            className={`py-2 rounded-lg text-sm font-medium cursor-pointer ${
+              mode === 'login' ? 'bg-violet-600 text-white' : 'text-slate-400'
+            }`}
+          >
+            Login
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('signup');
+              setError('');
+            }}
+            className={`py-2 rounded-lg text-sm font-medium cursor-pointer ${
+              mode === 'signup' ? 'bg-violet-600 text-white' : 'text-slate-400'
+            }`}
+          >
+            Sign Up
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Gmail / Email"
+            className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
+          />
+          <input
+            type="password"
+            required
+            minLength={6}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Password (min 6 chars)"
+            className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
+          />
+
+          {mode === 'signup' && (
+            <>
+              <input
+                type="text"
+                required
+                value={nickname}
+                onChange={(e) => setNickname(e.target.value)}
+                placeholder="Your Name / Nickname"
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="date"
+                  required
+                  value={dob}
+                  onChange={(e) => setDob(e.target.value)}
+                  className="w-1/2 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm"
+                />
+                <select
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value)}
+                  className="w-1/2 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm"
+                >
+                  <option value="Boy">Boy</option>
+                  <option value="Girl">Girl</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+            </>
+          )}
+
+          {error && (
+            <div className="text-xs text-red-300 bg-red-500/15 border border-red-500/30 rounded-xl px-3 py-2">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 font-semibold cursor-pointer disabled:opacity-60"
+          >
+            {loading ? 'Please wait...' : mode === 'login' ? 'Login' : 'Create Account'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  const [authToken, setAuthToken] = useState(() => localStorage.getItem('soulapp_token') || '');
+  const [authChecked, setAuthChecked] = useState(false);
+
   const [socket, setSocket] = useState(null);
   const [connected, setConnected] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [copiedId, setCopiedId] = useState(false);
   const [tab, setTab] = useState('match');
 
-  const savedVibes = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('soul_vibes') || '[]');
-    } catch {
-      return [];
-    }
-  })();
-
-  const [myProfile, setMyProfile] = useState(() => ({
-    id: getOrCreateUserId(),
-    nickname: localStorage.getItem('soul_nick') || '',
-    avatar: localStorage.getItem('soul_avatar') || AVATARS[0],
+  const [myProfile, setMyProfile] = useState({
+    id: '',
+    email: '',
+    dob: '',
+    nickname: '',
+    avatar: AVATARS[0],
     photo: '',
-    bio: localStorage.getItem('soul_bio') || 'Hey there! Let us vibe ✨',
-    age: localStorage.getItem('soul_age') || '',
-    gender: localStorage.getItem('soul_gender') || '',
-    vibes: savedVibes,
-  }));
+    bio: 'Hey there! Let us vibe ✨',
+    age: '',
+    gender: '',
+    vibes: [],
+  });
+  const myProfileRef = useRef(myProfile);
   const [profileSaved, setProfileSaved] = useState(false);
 
   const [matchScreen, setMatchScreen] = useState('home');
@@ -109,56 +241,98 @@ export default function App() {
   const dmTypingTimeoutRef = useRef(null);
 
   useEffect(() => {
+    myProfileRef.current = myProfile;
+  }, [myProfile]);
+
+  useEffect(() => {
     activeFriendRef.current = activeFriend;
   }, [activeFriend]);
 
+  const handleLogout = () => {
+    localStorage.removeItem('soulapp_token');
+    setAuthToken('');
+    setProfileSaved(false);
+    setActiveFriend(null);
+    setFriends([]);
+    setRequests([]);
+    setDmMessages([]);
+    setMatchScreen('home');
+    socket?.disconnect();
+  };
+
   useEffect(() => {
+    let active = true;
+    async function restoreSession() {
+      if (!authToken) {
+        if (active) setAuthChecked(true);
+        return;
+      }
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) throw new Error('Invalid token');
+        const data = await res.json();
+        if (!active) return;
+        setMyProfile({
+          ...data.user,
+          vibes: data.user.vibes || [],
+        });
+        setProfileSaved(true);
+      } catch {
+        localStorage.removeItem('soulapp_token');
+        if (active) {
+          setAuthToken('');
+          setProfileSaved(false);
+        }
+      } finally {
+        if (active) setAuthChecked(true);
+      }
+    }
+    restoreSession();
+    return () => {
+      active = false;
+    };
+  }, [authToken]);
+
+  useEffect(() => {
+    if (!authToken || !authChecked) return;
+
     const newSocket = io(SOCKET_URL, {
       reconnectionAttempts: 5,
-      timeout: 5000,
+      timeout: 8000,
     });
     setSocket(newSocket);
 
     newSocket.on('connect', () => {
       setConnected(true);
       setStatusMsg('');
-      const uid = getOrCreateUserId();
-      const savedNick = localStorage.getItem('soul_nick');
-      if (savedNick) {
-        let vibes = [];
-        try {
-          vibes = JSON.parse(localStorage.getItem('soul_vibes') || '[]');
-        } catch {
-          vibes = [];
-        }
-        newSocket.emit('register_profile', {
-          id: uid,
-          nickname: savedNick,
-          avatar: localStorage.getItem('soul_avatar') || AVATARS[0],
-          bio: localStorage.getItem('soul_bio') || 'Hey there! Let us vibe ✨',
-          age: localStorage.getItem('soul_age') || '',
-          gender: localStorage.getItem('soul_gender') || '',
-          vibes,
-        });
-      }
+      const prof = myProfileRef.current;
+      newSocket.emit('register_profile', {
+        token: authToken,
+        nickname: prof.nickname,
+        dob: prof.dob,
+        avatar: prof.avatar,
+        photo: prof.photo,
+        bio: prof.bio,
+        gender: prof.gender,
+        vibes: prof.vibes || [],
+      });
+    });
+
+    newSocket.on('auth_required', () => {
+      handleLogout();
     });
 
     newSocket.on('connect_error', () => {
       setConnected(false);
-      setStatusMsg('Server (5000) se connect nahi ho pa raha. Backend check karo.');
+      setStatusMsg('Server se connect nahi ho pa raha. Backend check karo.');
     });
 
     newSocket.on('disconnect', () => setConnected(false));
 
     newSocket.on('profile_saved', (prof) => {
-      setMyProfile(prof);
-      localStorage.setItem('soul_user_id', prof.id);
-      localStorage.setItem('soul_nick', prof.nickname);
-      localStorage.setItem('soul_avatar', prof.avatar);
-      localStorage.setItem('soul_bio', prof.bio);
-      localStorage.setItem('soul_age', String(prof.age || ''));
-      localStorage.setItem('soul_gender', prof.gender || '');
-      localStorage.setItem('soul_vibes', JSON.stringify(prof.vibes || []));
+      setMyProfile({ ...prof, vibes: prof.vibes || [] });
       setProfileSaved(true);
       setStatusMsg('');
     });
@@ -190,14 +364,14 @@ export default function App() {
       setEndMessage('');
     });
     newSocket.on('search_cancelled', () => setMatchScreen('home'));
-    newSocket.on('match_found', ({ roomId, partner }) => {
-      setRoomId(roomId);
-      setPartner(partner);
+    newSocket.on('match_found', ({ roomId: nextRoom, partner: p }) => {
+      setRoomId(nextRoom);
+      setPartner(p);
       setMatchMessages([]);
       setTimeLeft(180);
       setMatchScreen('chat');
     });
-    newSocket.on('timer_update', ({ timeLeft }) => setTimeLeft(timeLeft));
+    newSocket.on('timer_update', ({ timeLeft: t }) => setTimeLeft(t));
     newSocket.on('receive_message', (msg) => {
       setMatchMessages((prev) => [...prev, msg]);
       setPartnerTyping(false);
@@ -219,7 +393,7 @@ export default function App() {
     newSocket.on('dm_history', ({ messages }) => setDmMessages(messages));
     newSocket.on('receive_dm', (msg) => {
       const currentFriend = activeFriendRef.current;
-      const myId = getOrCreateUserId();
+      const myId = myProfileRef.current.id;
       const isForOpenChat =
         currentFriend &&
         ((msg.from === currentFriend.id && msg.to === myId) ||
@@ -246,11 +420,32 @@ export default function App() {
     });
 
     return () => newSocket.disconnect();
-  }, []);
+  }, [authToken, authChecked]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [matchMessages, dmMessages, partnerTyping, dmPartnerTyping]);
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">
+        Restoring your account...
+      </div>
+    );
+  }
+
+  if (!authToken) {
+    return (
+      <AuthScreen
+        onAuthenticated={(token, user) => {
+          setAuthToken(token);
+          setMyProfile({ ...user, vibes: user.vibes || [] });
+          setProfileSaved(true);
+          setTab('match');
+        }}
+      />
+    );
+  }
 
   const copyUniqueId = async () => {
     try {
@@ -272,31 +467,21 @@ export default function App() {
   };
 
   const handleSaveProfile = () => {
-    const cleanId = getOrCreateUserId();
     const cleanProfile = {
       ...myProfile,
-      id: cleanId,
+      token: authToken,
       nickname: (myProfile.nickname || 'Anonymous').trim(),
       bio: (myProfile.bio || 'Hey there! Let us vibe ✨').trim(),
       vibes: myProfile.vibes || [],
     };
-
     setMyProfile(cleanProfile);
-    localStorage.setItem('soul_user_id', cleanProfile.id);
-    localStorage.setItem('soul_nick', cleanProfile.nickname);
-    localStorage.setItem('soul_avatar', cleanProfile.avatar);
-    localStorage.setItem('soul_bio', cleanProfile.bio);
-    localStorage.setItem('soul_age', String(cleanProfile.age || ''));
-    localStorage.setItem('soul_gender', cleanProfile.gender || '');
-    localStorage.setItem('soul_vibes', JSON.stringify(cleanProfile.vibes));
-    setProfileSaved(true);
     setTab('match');
 
     if (socket && connected) {
       socket.emit('register_profile', cleanProfile);
       setStatusMsg('');
     } else {
-      setStatusMsg('Profile local save hui hai; server (5000) aate hi sync ho jayegi.');
+      setStatusMsg('Server reconnect hote hi profile sync ho jayegi.');
     }
   };
 
@@ -319,7 +504,6 @@ export default function App() {
   };
 
   const handleFindMatch = () => {
-    if (!profileSaved) handleSaveProfile();
     socket?.emit('find_match');
   };
 
@@ -399,24 +583,34 @@ export default function App() {
               {connected ? 'Live' : 'Offline'}
             </span>
           </div>
-          {tab === 'match' && matchScreen === 'chat' && (
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1 text-xs font-mono bg-slate-800 px-3 py-1 rounded-full text-amber-300">
-                <Clock className="w-3.5 h-3.5" />
-                {formatTime(timeLeft)}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  socket?.emit('leave_match', { roomId });
-                  setMatchScreen('home');
-                }}
-                className="p-1.5 rounded-full bg-red-500/20 text-red-400"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            {tab === 'match' && matchScreen === 'chat' && (
+              <>
+                <span className="flex items-center gap-1 text-xs font-mono bg-slate-800 px-3 py-1 rounded-full text-amber-300">
+                  <Clock className="w-3.5 h-3.5" />
+                  {formatTime(timeLeft)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    socket?.emit('leave_match', { roomId });
+                    setMatchScreen('home');
+                  }}
+                  className="p-1.5 rounded-full bg-red-500/20 text-red-400"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Logout"
+              className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Logout
+            </button>
+          </div>
         </div>
 
         {statusMsg && (
@@ -431,14 +625,12 @@ export default function App() {
         <div className="flex-1 overflow-y-auto flex flex-col">
           {(!profileSaved || tab === 'profile') && (
             <div className="p-5 space-y-3.5">
-              <h2 className="text-xl font-bold text-center">
-                {profileSaved ? 'Edit Your Profile' : 'Apni Profile Sajao ✨'}
-              </h2>
+              <h2 className="text-xl font-bold text-center">Edit Your Profile</h2>
 
               <div className="bg-slate-800/80 border border-slate-700 rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                    Your Unique ID
+                    Your Unique ID {myProfile.email ? `• ${myProfile.email}` : ''}
                   </div>
                   <div className="font-mono text-xs text-violet-300">{myProfile.id}</div>
                 </div>
@@ -508,11 +700,10 @@ export default function App() {
               />
               <div className="flex gap-2">
                 <input
-                  type="number"
-                  value={myProfile.age}
-                  onChange={(e) => setMyProfile({ ...myProfile, age: e.target.value })}
-                  placeholder="Age"
-                  className="w-1/2 bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-sm"
+                  type="date"
+                  value={myProfile.dob || ''}
+                  onChange={(e) => setMyProfile({ ...myProfile, dob: e.target.value })}
+                  className="w-1/2 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm"
                 />
                 <select
                   value={myProfile.gender}
