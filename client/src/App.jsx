@@ -489,7 +489,7 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 2 * 1024 * 1024) {
-      setStatusMsg('Photo 2MB se chhoti rakho taaki fast send ho.');
+      setStatusMsg('Please choose an image smaller than 2 MB.');
       return;
     }
     const reader = new FileReader();
