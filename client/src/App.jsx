@@ -428,8 +428,28 @@ export default function App() {
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">
-        Restoring your account...
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 relative overflow-hidden">
+        <div className="absolute w-72 h-72 rounded-full bg-violet-600/20 blur-3xl pointer-events-none" />
+
+        <div className="relative flex flex-col items-center gap-5">
+          <div className="relative w-24 h-24 flex items-center justify-center">
+            <div className="absolute inset-0 rounded-3xl border-2 border-violet-500/40 animate-ping" />
+            <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-amber-500 p-[2px] shadow-2xl shadow-violet-900/50">
+              <div className="w-full h-full rounded-[22px] bg-slate-950 flex items-center justify-center">
+                <Sparkles className="w-10 h-10 text-violet-300 animate-pulse" />
+              </div>
+            </div>
+          </div>
+
+          <div className="text-center space-y-1">
+            <h1 className="text-2xl font-bold tracking-tight">SoulApp</h1>
+            <p className="text-xs text-slate-400">Syncing your profile & chats...</p>
+          </div>
+
+          <div className="w-44 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div className="h-full w-1/2 bg-gradient-to-r from-violet-500 to-fuchsia-500 rounded-full animate-pulse" />
+          </div>
+        </div>
       </div>
     );
   }
