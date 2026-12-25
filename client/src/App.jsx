@@ -986,7 +986,7 @@ export default function App() {
 
           {profileSaved && tab === 'feed' && (
             <div className="p-4 space-y-4">
-              <h2 className="text-lg font-bold">Daily Photo Feed</h2>
+              <h2 className="text-lg font-bold">Feed</h2>
 
               <form onSubmit={handleCreatePost} className="bg-slate-800/80 border border-slate-700 rounded-2xl p-3 space-y-2.5">
                 <input
