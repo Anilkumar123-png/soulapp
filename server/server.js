@@ -34,7 +34,59 @@ const io = new Server(server, {
 const MONGODB_URI = process.env.MONGODB_URI || '';
 const JWT_SECRET = process.env.JWT_SECRET || 'change_this_secret_in_render';
 const EXPOSE_DEV_CODES = process.env.EXPOSE_DEV_CODES === 'true';
+const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
+const EMAIL_FROM = process.env.EMAIL_FROM || 'SoulApp <onboarding@resend.dev>';
+const ADMIN_USER_IDS = new Set(
+  String(process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean)
+);
 let dbReady = false;
+
+let nodemailerTransporter = null;
+function getSmtpTransporter() {
+  if (nodemailerTransporter) return nodemailerTransporter;
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
+  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return null;
+  try {
+    const nodemailer = require('nodemailer');
+    nodemailerTransporter = nodemailer.createTransport({
+      host: SMTP_HOST,
+      port: Number(SMTP_PORT || 587),
+      secure: Number(SMTP_PORT) === 465,
+      auth: { user: SMTP_USER, pass: SMTP_PASS },
+    });
+    return nodemailerTransporter;
+  } catch {
+    return null;
+  }
+}
+
+async function sendAuthEmail({ to, subject, text }) {
+  if (RESEND_API_KEY) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject, text }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Resend error: ${res.status} ${errText}`);
+    }
+    return true;
+  }
+
+  const smtp = getSmtpTransporter();
+  if (smtp) {
+    await smtp.sendMail({ from: EMAIL_FROM, to, subject, text });
+    return true;
+  }
+  return false;
+}
 
 const userSchema = new mongoose.Schema({
   id: { type: String, unique: true, index: true },
@@ -179,6 +231,19 @@ function verifyToken(token) {
   } catch {
     return null;
   }
+}
+
+function requireAdmin(req, res, next) {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  const payload = verifyToken(token);
+  const uid = String(payload?.userId || '').toUpperCase();
+
+  if (!uid || !ADMIN_USER_IDS.has(uid)) {
+    return res.status(403).json({ error: 'Admin access required.' });
+  }
+  req.adminUserId = uid;
+  return next();
 }
 
 function hashPassword(password) {
@@ -449,6 +514,11 @@ app.post('/api/auth/signup', checkHttpRateLimit, async (req, res) => {
     users.set(newUser.id, newUser);
     await persistUser(newUser);
     if (EXPOSE_DEV_CODES) console.log(`[DEV] Verification code for ${email}: ${verifyCode}`);
+    sendAuthEmail({
+      to: email,
+      subject: 'SoulApp Email Verification Code',
+      text: `Your SoulApp verification code is ${verifyCode}. Valid for 24 hours.`,
+    }).catch((e) => console.error('Signup email failed:', e.message));
 
     const token = signToken({ userId: newUser.id });
     return res.json({ token, user: sanitizeUser(newUser) });
@@ -491,6 +561,11 @@ app.post('/api/auth/forgot-password', checkHttpRateLimit, async (req, res) => {
       found.resetExpiresAt = Date.now() + 15 * 60 * 1000;
       await persistUser(found);
       if (EXPOSE_DEV_CODES) console.log(`[DEV] Password reset code for ${email}: ${resetCode}`);
+      sendAuthEmail({
+        to: email,
+        subject: 'SoulApp Password Reset Code',
+        text: `Your SoulApp password reset code is ${resetCode}. Valid for 15 minutes.`,
+      }).catch((e) => console.error('Reset email failed:', e.message));
     }
 
     return res.json({
@@ -542,6 +617,11 @@ app.post('/api/auth/resend-verification', checkHttpRateLimit, async (req, res) =
       found.verificationExpiresAt = Date.now() + 24 * 60 * 60 * 1000;
       await persistUser(found);
       if (EXPOSE_DEV_CODES) console.log(`[DEV] Resent verification code for ${email}: ${verifyCode}`);
+      sendAuthEmail({
+        to: email,
+        subject: 'SoulApp Verification Code',
+        text: `Your SoulApp verification code is ${verifyCode}. Valid for 24 hours.`,
+      }).catch((e) => console.error('Resend verification email failed:', e.message));
     }
 
     return res.json({
@@ -562,6 +642,45 @@ app.get('/api/auth/me', (req, res) => {
   if (!found || !found.email) return res.status(404).json({ error: 'User not found' });
 
   return res.json({ user: sanitizeUser(found) });
+});
+
+app.get('/api/admin/reports', requireAdmin, async (req, res) => {
+  try {
+    const targetUserId = String(req.query?.targetUserId || '').trim();
+    const limit = Math.min(200, Math.max(1, Number(req.query?.limit || 50)));
+    const filter = targetUserId ? { targetUserId } : {};
+
+    const reports = dbReady
+      ? await ReportModel.find(filter).sort({ createdAt: -1 }).limit(limit).lean()
+      : [];
+
+    return res.json({ reports });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load reports.' });
+  }
+});
+
+app.get('/api/admin/reports/summary', requireAdmin, async (req, res) => {
+  try {
+    if (!dbReady) return res.json({ topTargets: [] });
+
+    const topTargets = await ReportModel.aggregate([
+      {
+        $group: {
+          _id: '$targetUserId',
+          count: { $sum: 1 },
+          reasons: { $addToSet: '$reason' },
+          lastReportedAt: { $max: '$createdAt' },
+        },
+      },
+      { $sort: { count: -1, lastReportedAt: -1 } },
+      { $limit: 30 },
+    ]);
+
+    return res.json({ topTargets });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load summary.' });
+  }
 });
 
 io.on('connection', (socket) => {
@@ -704,7 +823,6 @@ io.on('connection', (socket) => {
     const post = posts.find((p) => p.id === postId && p.authorId === userId);
     if (!post) return;
 
-    // Only caption text can be edited; post.image remains locked/unchanged
     post.caption = String(caption || '').trim().slice(0, 220);
     post.updatedAt = Date.now();
 
