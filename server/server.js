@@ -33,11 +33,17 @@ const io = new Server(server, {
 
 const MONGODB_URI = process.env.MONGODB_URI || '';
 const JWT_SECRET = process.env.JWT_SECRET || 'change_this_secret_in_render';
+const EXPOSE_DEV_CODES = process.env.EXPOSE_DEV_CODES === 'true';
 let dbReady = false;
 
 const userSchema = new mongoose.Schema({
   id: { type: String, unique: true, index: true },
   email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
+  emailVerified: { type: Boolean, default: false },
+  verificationCodeHash: { type: String, default: '' },
+  verificationExpiresAt: { type: Number, default: 0 },
+  resetCodeHash: { type: String, default: '' },
+  resetExpiresAt: { type: Number, default: 0 },
   passwordHash: { type: String, default: '' },
   dob: { type: String, default: '' },
   nickname: String,
@@ -86,6 +92,7 @@ const postSchema = new mongoose.Schema({
   image: { type: String, required: true },
   likes: { type: [String], default: [] },
   createdAt: { type: Number, default: Date.now },
+  updatedAt: { type: Number, default: 0 },
 });
 
 const reportSchema = new mongoose.Schema({
@@ -189,6 +196,22 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(derived, original);
 }
 
+function generateSixDigitCode() {
+  return String(crypto.randomInt(100000, 999999));
+}
+
+function hashCode(code) {
+  return crypto.createHmac('sha256', JWT_SECRET).update(String(code).trim()).digest('hex');
+}
+
+function verifyCode(code, storedHash) {
+  if (!storedHash || !code) return false;
+  const candidate = Buffer.from(hashCode(code), 'hex');
+  const original = Buffer.from(storedHash, 'hex');
+  if (candidate.length !== original.length) return false;
+  return crypto.timingSafeEqual(candidate, original);
+}
+
 function calcAgeFromDob(dob) {
   if (!dob) return '';
   const birth = new Date(dob);
@@ -202,7 +225,13 @@ function calcAgeFromDob(dob) {
 
 function sanitizeUser(u) {
   if (!u) return null;
-  const { passwordHash, socketId, ...safe } = u;
+  const {
+    passwordHash,
+    verificationCodeHash,
+    resetCodeHash,
+    socketId,
+    ...safe
+  } = u;
   return safe;
 }
 
@@ -394,9 +423,15 @@ app.post('/api/auth/signup', checkHttpRateLimit, async (req, res) => {
     const existing = Array.from(users.values()).find((u) => u.email === email);
     if (existing) return res.status(409).json({ error: 'This email is already registered. Please log in.' });
 
+    const verifyCode = generateSixDigitCode();
     const newUser = {
       id: generateUniqueUserId(),
       email,
+      emailVerified: false,
+      verificationCodeHash: hashCode(verifyCode),
+      verificationExpiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      resetCodeHash: '',
+      resetExpiresAt: 0,
       passwordHash: hashPassword(password),
       dob,
       nickname,
@@ -413,6 +448,7 @@ app.post('/api/auth/signup', checkHttpRateLimit, async (req, res) => {
 
     users.set(newUser.id, newUser);
     await persistUser(newUser);
+    if (EXPOSE_DEV_CODES) console.log(`[DEV] Verification code for ${email}: ${verifyCode}`);
 
     const token = signToken({ userId: newUser.id });
     return res.json({ token, user: sanitizeUser(newUser) });
@@ -438,6 +474,81 @@ app.post('/api/auth/login', checkHttpRateLimit, async (req, res) => {
     return res.json({ token, user: sanitizeUser(found) });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Login failed' });
+  }
+});
+
+app.post('/api/auth/forgot-password', checkHttpRateLimit, async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    const found = Array.from(users.values()).find((u) => u.email === email);
+    if (found) {
+      const resetCode = generateSixDigitCode();
+      found.resetCodeHash = hashCode(resetCode);
+      found.resetExpiresAt = Date.now() + 15 * 60 * 1000;
+      await persistUser(found);
+      if (EXPOSE_DEV_CODES) console.log(`[DEV] Password reset code for ${email}: ${resetCode}`);
+    }
+
+    return res.json({
+      message: 'If this email is registered, a 6-digit recovery code has been issued (valid for 15 minutes).',
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Could not process recovery request.' });
+  }
+});
+
+app.post('/api/auth/reset-password', checkHttpRateLimit, async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!email || !code || newPassword.length < 6) {
+      return res.status(400).json({ error: 'Email, code, and a password (min 6 chars) are required.' });
+    }
+
+    const found = Array.from(users.values()).find((u) => u.email === email);
+    if (!found || !found.resetExpiresAt || Date.now() > found.resetExpiresAt || !verifyCode(code, found.resetCodeHash)) {
+      return res.status(400).json({ error: 'Invalid or expired recovery code.' });
+    }
+
+    found.passwordHash = hashPassword(newPassword);
+    found.resetCodeHash = '';
+    found.resetExpiresAt = 0;
+    found.lastSeen = Date.now();
+    await persistUser(found);
+
+    return res.json({ message: 'Password reset successful. Please log in.' });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Password reset failed.' });
+  }
+});
+
+app.post('/api/auth/resend-verification', checkHttpRateLimit, async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    const found = Array.from(users.values()).find((u) => u.email === email);
+    if (found && !found.emailVerified) {
+      const verifyCode = generateSixDigitCode();
+      found.verificationCodeHash = hashCode(verifyCode);
+      found.verificationExpiresAt = Date.now() + 24 * 60 * 60 * 1000;
+      await persistUser(found);
+      if (EXPOSE_DEV_CODES) console.log(`[DEV] Resent verification code for ${email}: ${verifyCode}`);
+    }
+
+    return res.json({
+      message: 'If this account is pending verification, a new verification code has been issued.',
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Could not resend verification.' });
   }
 });
 
@@ -575,11 +686,33 @@ io.on('connection', (socket) => {
       image,
       likes: [],
       createdAt: Date.now(),
+      updatedAt: 0,
     };
 
     posts.unshift(post);
     if (dbReady) {
       await PostModel.updateOne({ id: post.id }, { $set: post }, { upsert: true }).catch(() => {});
+    }
+    io.emit('feed_updated', serializePosts());
+  });
+
+  socket.on('edit_post', async ({ postId, caption } = {}) => {
+    if (!allowSocketAction(socket.id, 'edit_post', 1000)) return;
+    const userId = socketToUser.get(socket.id);
+    if (!userId || !postId) return;
+
+    const post = posts.find((p) => p.id === postId && p.authorId === userId);
+    if (!post) return;
+
+    // Only caption text can be edited; post.image remains locked/unchanged
+    post.caption = String(caption || '').trim().slice(0, 220);
+    post.updatedAt = Date.now();
+
+    if (dbReady) {
+      await PostModel.updateOne(
+        { id: postId, authorId: userId },
+        { $set: { caption: post.caption, updatedAt: post.updatedAt } }
+      ).catch(() => {});
     }
     io.emit('feed_updated', serializePosts());
   });
