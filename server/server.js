@@ -7,10 +7,21 @@ const mongoose = require('mongoose');
 
 const app = express();
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'https://soulapp-nine.vercel.app,http://localhost:5173,http://localhost:3000')
+const defaultOrigins = [
+  'https://soulapp-nine.vercel.app',
+  'capacitor://localhost',
+  'http://localhost',
+  'https://localhost',
+  'http://localhost:5173',
+  'http://localhost:3000',
+];
+
+const envOrigins = (process.env.ALLOWED_ORIGINS || '')
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
+
+const allowedOrigins = Array.from(new Set([...defaultOrigins, ...envOrigins]));
 
 const corsOptions = {
   origin(origin, callback) {
@@ -19,10 +30,12 @@ const corsOptions = {
     }
     return callback(new Error('Not allowed by CORS'));
   },
-  methods: ['GET', 'POST'],
+  methods: ['GET', 'POST', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
 };
 
 app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '10mb' }));
 
 const server = http.createServer(app);
