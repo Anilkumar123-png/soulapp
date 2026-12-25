@@ -88,12 +88,21 @@ const postSchema = new mongoose.Schema({
   createdAt: { type: Number, default: Date.now },
 });
 
+const reportSchema = new mongoose.Schema({
+  id: { type: String, unique: true, index: true },
+  reporterId: String,
+  targetUserId: String,
+  reason: String,
+  createdAt: { type: Number, default: Date.now },
+});
+
 const UserModel = mongoose.model('SoulUser', userSchema);
 const FriendRequestModel = mongoose.model('SoulFriendRequest', friendRequestSchema);
 const FriendshipModel = mongoose.model('SoulFriendship', friendshipSchema);
 const BlockModel = mongoose.model('SoulBlock', blockSchema);
 const DmMessageModel = mongoose.model('SoulDmMessage', dmMessageSchema);
 const PostModel = mongoose.model('SoulPost', postSchema);
+const ReportModel = mongoose.model('SoulReport', reportSchema);
 
 let waitingQueue = [];
 const activeRooms = new Map();
@@ -582,6 +591,40 @@ io.on('connection', (socket) => {
       await PostModel.updateOne({ id: post.id }, { $set: { likes: post.likes } }).catch(() => {});
     }
     io.emit('feed_updated', serializePosts());
+  });
+
+  socket.on('delete_post', async ({ postId }) => {
+    const userId = socketToUser.get(socket.id);
+    if (!userId || !postId) return;
+
+    const idx = posts.findIndex((p) => p.id === postId && p.authorId === userId);
+    if (idx === -1) return;
+
+    posts.splice(idx, 1);
+    if (dbReady) {
+      await PostModel.deleteOne({ id: postId, authorId: userId }).catch(() => {});
+    }
+    io.emit('feed_updated', serializePosts());
+  });
+
+  socket.on('report_user', async ({ targetUserId, reason }) => {
+    const reporterId = socketToUser.get(socket.id);
+    if (!reporterId || !targetUserId || reporterId === targetUserId) return;
+    if (!allowSocketAction(socket.id, 'report_user', 3000)) return;
+
+    const cleanReason = String(reason || 'Inappropriate behavior').trim().slice(0, 200);
+    const reportDoc = {
+      id: `rep_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      reporterId,
+      targetUserId,
+      reason: cleanReason,
+      createdAt: Date.now(),
+    };
+
+    if (dbReady) {
+      await ReportModel.updateOne({ id: reportDoc.id }, { $set: reportDoc }, { upsert: true }).catch(() => {});
+    }
+    socket.emit('report_submitted', { targetUserId });
   });
 
   socket.on('send_friend_request', async ({ toUserId }) => {
