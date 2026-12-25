@@ -93,6 +93,12 @@ const reportSchema = new mongoose.Schema({
   reporterId: String,
   targetUserId: String,
   reason: String,
+  details: { type: String, default: '' },
+  source: { type: String, default: 'profile' },
+  postId: { type: String, default: '' },
+  roomId: { type: String, default: '' },
+  evidenceText: { type: String, default: '' },
+  evidenceImage: { type: String, default: '' },
   createdAt: { type: Number, default: Date.now },
 });
 
@@ -607,17 +613,26 @@ io.on('connection', (socket) => {
     io.emit('feed_updated', serializePosts());
   });
 
-  socket.on('report_user', async ({ targetUserId, reason }) => {
+  socket.on('report_user', async (payload = {}) => {
     const reporterId = socketToUser.get(socket.id);
+    const targetUserId = String(payload.targetUserId || '').trim();
     if (!reporterId || !targetUserId || reporterId === targetUserId) return;
     if (!allowSocketAction(socket.id, 'report_user', 3000)) return;
 
-    const cleanReason = String(reason || 'Inappropriate behavior').trim().slice(0, 200);
+    const allowedReasons = ['Spam', 'Harassment', 'Fake Profile', 'NSFW Photo', 'Other'];
+    const reason = allowedReasons.includes(payload.reason) ? payload.reason : 'Other';
+
     const reportDoc = {
       id: `rep_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       reporterId,
       targetUserId,
-      reason: cleanReason,
+      reason,
+      details: String(payload.details || '').trim().slice(0, 300),
+      source: String(payload.source || 'profile').slice(0, 30),
+      postId: String(payload.postId || '').slice(0, 80),
+      roomId: String(payload.roomId || '').slice(0, 80),
+      evidenceText: String(payload.evidenceText || '').trim().slice(0, 500),
+      evidenceImage: String(payload.evidenceImage || '').slice(0, 500),
       createdAt: Date.now(),
     };
 
