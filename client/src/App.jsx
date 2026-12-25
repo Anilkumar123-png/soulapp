@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import {
   Send,
@@ -25,7 +25,40 @@ import {
   Trash2,
 } from 'lucide-react';
 
-const API_BASE = (import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000').replace(/\/$/, '');
+const RENDER_BACKEND_URL = 'https://soulapp.onrender.com';
+
+function resolveBackendUrl() {
+  const isCapacitorNative =
+    typeof window !== 'undefined' &&
+    (Boolean(window.Capacitor?.isNativePlatform?.()) ||
+      window.location?.protocol === 'capacitor:' ||
+      window.location?.protocol === 'ionic:');
+
+  if (isCapacitorNative) {
+    return RENDER_BACKEND_URL;
+  }
+
+  const envUrl = (
+    import.meta.env.VITE_API_URL ||
+    import.meta.env.VITE_SOCKET_URL ||
+    ''
+  ).trim();
+
+  if (envUrl) {
+    return envUrl.replace(/\/$/, '');
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    (window.location?.hostname === 'localhost' || window.location?.hostname === '127.0.0.1')
+  ) {
+    return 'http://localhost:5000';
+  }
+
+  return RENDER_BACKEND_URL;
+}
+
+const API_BASE = resolveBackendUrl();
 const SOCKET_URL = API_BASE;
 const CLOUDINARY_CLOUD_NAME = 'cieqvvzi';
 const CLOUDINARY_UPLOAD_PRESET = 'soulapp_preset';
@@ -390,6 +423,7 @@ export default function App() {
     vibes: [],
   });
   const myProfileRef = useRef(myProfile);
+  const socketRef = useRef(null);
   const [profileSaved, setProfileSaved] = useState(false);
 
   const [matchScreen, setMatchScreen] = useState('home');
@@ -444,7 +478,7 @@ export default function App() {
     activeFriendRef.current = activeFriend;
   }, [activeFriend]);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     localStorage.removeItem('soulapp_token');
     setAuthToken('');
     setProfileSaved(false);
@@ -458,8 +492,8 @@ export default function App() {
     setDmMessages([]);
     setPosts([]);
     setMatchScreen('home');
-    socket?.disconnect();
-  };
+    socketRef.current?.disconnect();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -500,9 +534,11 @@ export default function App() {
     if (!authToken || !authChecked) return;
 
     const newSocket = io(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
       reconnectionAttempts: 5,
       timeout: 8000,
     });
+    socketRef.current = newSocket;
     setSocket(newSocket);
 
     newSocket.on('connect', () => {
@@ -628,8 +664,11 @@ export default function App() {
       }
     });
 
-    return () => newSocket.disconnect();
-  }, [authToken, authChecked]);
+    return () => {
+      newSocket.disconnect();
+      socketRef.current = null;
+    };
+  }, [authToken, authChecked, handleLogout]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
