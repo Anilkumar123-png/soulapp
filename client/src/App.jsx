@@ -232,6 +232,9 @@ export default function App() {
   const [postCaption, setPostCaption] = useState('');
   const [postImage, setPostImage] = useState(null);
   const [selectedProfile, setSelectedProfile] = useState(null);
+  const [reportTarget, setReportTarget] = useState(null);
+  const [reportReason, setReportReason] = useState('Harassment');
+  const [reportDetails, setReportDetails] = useState('');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState('All');
@@ -263,6 +266,7 @@ export default function App() {
     setProfileSaved(false);
     setActiveFriend(null);
     setSelectedProfile(null);
+    setReportTarget(null);
     setFriends([]);
     setRequests([]);
     setDmMessages([]);
@@ -1067,15 +1071,37 @@ export default function App() {
                           <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
                           {(post.likes || []).length} Likes
                         </button>
-                        {post.authorId === myProfile.id && (
-                          <button
-                            type="button"
-                            onClick={() => socket?.emit('delete_post', { postId: post.id })}
-                            className="text-xs text-red-400 hover:underline cursor-pointer"
-                          >
-                            Delete
-                          </button>
-                        )}
+                        <div className="flex items-center gap-3">
+                          {post.authorId !== myProfile.id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReportReason('NSFW Photo');
+                                setReportDetails('');
+                                setReportTarget({
+                                  user: post.author,
+                                  source: 'feed',
+                                  postId: post.id,
+                                  roomId: '',
+                                  evidenceText: post.caption || '',
+                                  evidenceImage: post.image || '',
+                                });
+                              }}
+                              className="text-xs text-amber-300 hover:underline cursor-pointer"
+                            >
+                              Report
+                            </button>
+                          )}
+                          {post.authorId === myProfile.id && (
+                            <button
+                              type="button"
+                              onClick={() => socket?.emit('delete_post', { postId: post.id })}
+                              className="text-xs text-red-400 hover:underline cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1611,9 +1637,15 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      socket?.emit('report_user', {
-                        targetUserId: selectedProfile.id,
-                        reason: 'Reported from profile modal',
+                      setReportReason('Harassment');
+                      setReportDetails('');
+                      setReportTarget({
+                        user: selectedProfile,
+                        source: 'profile',
+                        postId: '',
+                        roomId: tab === 'match' ? roomId || '' : '',
+                        evidenceText: selectedProfile.bio || '',
+                        evidenceImage: selectedProfile.photo || '',
                       });
                       setSelectedProfile(null);
                     }}
@@ -1633,6 +1665,91 @@ export default function App() {
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {reportTarget && (
+          <div
+            onClick={() => setReportTarget(null)}
+            className="fixed inset-0 bg-black/85 z-50 flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold">Report User</h3>
+                <button
+                  type="button"
+                  onClick={() => setReportTarget(null)}
+                  className="p-1.5 rounded-full bg-slate-800 text-slate-300 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="text-xs text-slate-400">
+                Target: <span className="font-mono text-violet-300">{reportTarget.user?.id}</span> • Source:{' '}
+                <span className="text-slate-200">{reportTarget.source}</span>
+              </div>
+
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+              >
+                <option value="Harassment">Harassment</option>
+                <option value="Spam">Spam</option>
+                <option value="Fake Profile">Fake Profile</option>
+                <option value="NSFW Photo">NSFW Photo</option>
+                <option value="Other">Other</option>
+              </select>
+
+              <textarea
+                rows={3}
+                value={reportDetails}
+                onChange={(e) => setReportDetails(e.target.value)}
+                placeholder="Kya galat hua? Short details likho..."
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+              />
+
+              {reportTarget.evidenceImage && (
+                <img
+                  src={reportTarget.evidenceImage}
+                  alt="Evidence"
+                  className="w-full max-h-36 object-cover rounded-xl border border-slate-700"
+                />
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReportTarget(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 text-sm cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    socket?.emit('report_user', {
+                      targetUserId: reportTarget.user?.id,
+                      reason: reportReason,
+                      details: reportDetails,
+                      source: reportTarget.source,
+                      postId: reportTarget.postId,
+                      roomId: reportTarget.roomId,
+                      evidenceText: reportTarget.evidenceText,
+                      evidenceImage: reportTarget.evidenceImage,
+                    });
+                    setReportTarget(null);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-amber-600 text-white text-sm font-semibold cursor-pointer"
+                >
+                  Submit Report
+                </button>
+              </div>
             </div>
           </div>
         )}
