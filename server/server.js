@@ -108,6 +108,32 @@ const posts = [];
 const MATCH_DURATION = 180;
 const UID_REGEX = /^SOUL-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
+const httpRateMap = new Map();
+function checkHttpRateLimit(req, res, next) {
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const windowMs = 60 * 1000;
+  const maxReq = 15;
+  const entry = httpRateMap.get(ip) || [];
+  const fresh = entry.filter((t) => now - t < windowMs);
+  if (fresh.length >= maxReq) {
+    return res.status(429).json({ error: 'Too many attempts. Please wait a minute.' });
+  }
+  fresh.push(now);
+  httpRateMap.set(ip, fresh);
+  return next();
+}
+
+const socketCooldownMap = new Map();
+function allowSocketAction(socketId, action, cooldownMs) {
+  const key = `${socketId}:${action}`;
+  const now = Date.now();
+  const last = socketCooldownMap.get(key) || 0;
+  if (now - last < cooldownMs) return false;
+  socketCooldownMap.set(key, now);
+  return true;
+}
+
 function base64Url(input) {
   return Buffer.from(input).toString('base64url');
 }
@@ -337,7 +363,7 @@ function endRoom(roomId, reason = 'ended') {
   activeRooms.delete(roomId);
 }
 
-app.post('/api/auth/signup', async (req, res) => {
+app.post('/api/auth/signup', checkHttpRateLimit, async (req, res) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
@@ -380,7 +406,7 @@ app.post('/api/auth/signup', async (req, res) => {
   }
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', checkHttpRateLimit, async (req, res) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
@@ -450,6 +476,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('find_match', () => {
+    if (!allowSocketAction(socket.id, 'find_match', 2000)) return;
     const userId = socketToUser.get(socket.id);
     const me = users.get(userId);
     if (!me) return;
@@ -502,6 +529,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('send_message', ({ roomId, text, image }) => {
+    if (!allowSocketAction(socket.id, 'send_message', 400)) return;
     if (!roomId || (!text?.trim() && !image)) return;
     socket.to(roomId).emit('receive_message', {
       id: Date.now() + Math.random(),
@@ -521,6 +549,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('create_post', async ({ caption, image }) => {
+    if (!allowSocketAction(socket.id, 'create_post', 5000)) return;
     const userId = socketToUser.get(socket.id);
     if (!userId || !image) return;
 
@@ -556,6 +585,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('send_friend_request', async ({ toUserId }) => {
+    if (!allowSocketAction(socket.id, 'friend_req', 2000)) return;
     const fromUserId = socketToUser.get(socket.id);
     const targetId = typeof toUserId === 'string' ? toUserId.trim().toUpperCase() : '';
     if (!fromUserId || !UID_REGEX.test(targetId) || fromUserId === targetId || !users.has(targetId)) return;
@@ -682,6 +712,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('send_dm', async ({ toUserId, text, image }) => {
+    if (!allowSocketAction(socket.id, 'send_dm', 400)) return;
     const fromUserId = socketToUser.get(socket.id);
     if (!fromUserId || !toUserId || (!text?.trim() && !image)) return;
     if (isBlockedEitherWay(fromUserId, toUserId)) return;
@@ -712,6 +743,10 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', async () => {
+    for (const key of socketCooldownMap.keys()) {
+      if (key.startsWith(`${socket.id}:`)) socketCooldownMap.delete(key);
+    }
+
     clearUserFromQueue(socket.id);
     for (const [roomId, room] of activeRooms.entries()) {
       if (room.users.includes(socket.id)) endRoom(roomId, 'partner_disconnected');
