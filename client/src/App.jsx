@@ -19,6 +19,7 @@ import {
   ZoomIn,
   Copy,
   LogOut,
+  Heart,
 } from 'lucide-react';
 
 const API_BASE = (import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000').replace(/\/$/, '');
@@ -122,7 +123,7 @@ function AuthScreen({ onAuthenticated }) {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="Gmail / Email"
+            placeholder="Email address"
             className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
           />
           <input
@@ -224,6 +225,11 @@ export default function App() {
   const [sentRequests, setSentRequests] = useState([]);
   const [unreadCounts, setUnreadCounts] = useState({});
 
+  const [posts, setPosts] = useState([]);
+  const [postCaption, setPostCaption] = useState('');
+  const [postImage, setPostImage] = useState(null);
+  const [selectedProfile, setSelectedProfile] = useState(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState('All');
   const [onlineOnly, setOnlineOnly] = useState(false);
@@ -253,9 +259,11 @@ export default function App() {
     setAuthToken('');
     setProfileSaved(false);
     setActiveFriend(null);
+    setSelectedProfile(null);
     setFriends([]);
     setRequests([]);
     setDmMessages([]);
+    setPosts([]);
     setMatchScreen('home');
     socket?.disconnect();
   };
@@ -345,6 +353,10 @@ export default function App() {
       }
     });
 
+    newSocket.on('feed_updated', (list) => {
+      setPosts(Array.isArray(list) ? list : []);
+    });
+
     newSocket.on('requests_updated', (list) => setRequests(list));
     newSocket.on('friends_list', (list) => {
       setFriends(list);
@@ -356,7 +368,7 @@ export default function App() {
 
     newSocket.on('request_sent_ok', ({ toUserId }) => {
       setSentRequests((prev) => [...new Set([...prev, toUserId])]);
-      setStatusMsg(`Friend request sent to: ${toUserId}`);
+      setStatusMsg(`Friend request sent to ${toUserId}.`);
     });
 
     newSocket.on('searching', () => {
@@ -505,7 +517,7 @@ export default function App() {
     }
   };
 
-  const handleImagePick = (e, isProfile = false) => {
+  const handleImagePick = (e, mode = 'chat') => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 2 * 1024 * 1024) {
@@ -514,13 +526,23 @@ export default function App() {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (isProfile) {
+      if (mode === 'profile') {
         setMyProfile((prev) => ({ ...prev, photo: reader.result }));
+      } else if (mode === 'feed') {
+        setPostImage(reader.result);
       } else {
         setSelectedImage(reader.result);
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleCreatePost = (e) => {
+    e.preventDefault();
+    if (!postImage || !socket) return;
+    socket.emit('create_post', { caption: postCaption, image: postImage });
+    setPostCaption('');
+    setPostImage(null);
   };
 
   const handleFindMatch = () => {
@@ -588,6 +610,17 @@ export default function App() {
     return true;
   });
 
+  const renderAvatar = (user, sizeClass = 'w-11 h-11 text-2xl') => {
+    if (user?.photo) {
+      return <img src={user.photo} alt={user.nickname || 'User'} className={`${sizeClass} rounded-full object-cover shrink-0`} />;
+    }
+    return (
+      <div className={`${sizeClass} rounded-full bg-slate-700 flex items-center justify-center shrink-0`}>
+        {user?.avatar || '✨'}
+      </div>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[720px]">
@@ -616,7 +649,7 @@ export default function App() {
                     socket?.emit('leave_match', { roomId });
                     setMatchScreen('home');
                   }}
-                  className="p-1.5 rounded-full bg-red-500/20 text-red-400"
+                  className="p-1.5 rounded-full bg-red-500/20 text-red-400 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -636,7 +669,7 @@ export default function App() {
         {statusMsg && (
           <div className="px-4 py-2 text-xs bg-amber-500/15 border-b border-amber-500/30 text-amber-200 flex items-center justify-between">
             <span>{statusMsg}</span>
-            <button type="button" onClick={() => setStatusMsg('')} className="ml-2">
+            <button type="button" onClick={() => setStatusMsg('')} className="ml-2 cursor-pointer">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -665,24 +698,14 @@ export default function App() {
               </div>
 
               <div className="flex flex-col items-center gap-1.5">
-                {myProfile.photo ? (
-                  <img
-                    src={myProfile.photo}
-                    alt="Profile"
-                    className="w-20 h-20 rounded-full object-cover border-2 border-violet-500"
-                  />
-                ) : (
-                  <div className="w-20 h-20 rounded-full bg-slate-800 border-2 border-violet-500 flex items-center justify-center text-4xl">
-                    {myProfile.avatar}
-                  </div>
-                )}
+                {renderAvatar(myProfile, 'w-20 h-20 text-4xl border-2 border-violet-500')}
                 <label className="text-xs text-violet-400 cursor-pointer hover:underline">
                   Upload Photo
                   <input
                     type="file"
                     accept="image/*"
                     className="hidden"
-                    onChange={(e) => handleImagePick(e, true)}
+                    onChange={(e) => handleImagePick(e, 'profile')}
                   />
                 </label>
               </div>
@@ -693,7 +716,7 @@ export default function App() {
                     key={item}
                     type="button"
                     onClick={() => setMyProfile({ ...myProfile, avatar: item, photo: '' })}
-                    className={`text-xl py-1.5 rounded-xl border ${
+                    className={`text-xl py-1.5 rounded-xl border cursor-pointer ${
                       myProfile.avatar === item && !myProfile.photo
                         ? 'bg-violet-600/30 border-violet-400'
                         : 'bg-slate-800 border-slate-700'
@@ -777,7 +800,7 @@ export default function App() {
                   <div className="text-center space-y-2">
                     <h2 className="text-2xl font-bold">Find Your Soul Match</h2>
                     <p className="text-slate-400 text-sm">
-                      3-minute anonymous chat with photo sharing.
+                      3-minute anonymous chat with photo sharing. Friends are excluded automatically.
                     </p>
                   </div>
                   {endMessage && (
@@ -804,7 +827,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => socket?.emit('cancel_search')}
-                    className="px-6 py-2 rounded-xl bg-slate-800 text-sm"
+                    className="px-6 py-2 rounded-xl bg-slate-800 text-sm cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -814,20 +837,24 @@ export default function App() {
               {matchScreen === 'chat' && (
                 <div className="flex-1 flex flex-col">
                   <div className="px-4 py-2.5 bg-slate-800/60 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => partner && setSelectedProfile(partner)}
+                      className="flex items-center gap-2 text-left cursor-pointer"
+                    >
                       <span className="text-xl">{partner?.avatar || '✨'}</span>
                       <div>
                         <div className="text-sm font-semibold">{partner?.nickname}</div>
                         <div className="text-xs text-emerald-400">
-                          {partnerTyping ? 'typing...' : 'Connected'}
+                          {partnerTyping ? 'typing...' : 'Connected • View profile'}
                         </div>
                       </div>
-                    </div>
+                    </button>
                     {partner?.id && !isFriend(partner.id) && (
                       <button
                         type="button"
                         onClick={() => socket?.emit('send_friend_request', { toUserId: partner.id })}
-                        className="text-xs bg-violet-600 px-3 py-1 rounded-full flex items-center gap-1"
+                        className="text-xs bg-violet-600 px-3 py-1 rounded-full flex items-center gap-1 cursor-pointer"
                       >
                         <UserPlus className="w-3.5 h-3.5" /> Add
                       </button>
@@ -867,7 +894,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSelectedImage(null)}
-                        className="text-red-400"
+                        className="text-red-400 cursor-pointer"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -884,7 +911,7 @@ export default function App() {
                         type="file"
                         accept="image/*"
                         className="hidden"
-                        onChange={(e) => handleImagePick(e, false)}
+                        onChange={(e) => handleImagePick(e, 'chat')}
                       />
                     </label>
                     <input
@@ -902,12 +929,104 @@ export default function App() {
                       placeholder="Type a message..."
                       className="flex-1 bg-slate-800 rounded-full px-4 py-2 text-sm"
                     />
-                    <button type="submit" className="p-2.5 rounded-full bg-violet-600">
+                    <button type="submit" className="p-2.5 rounded-full bg-violet-600 cursor-pointer">
                       <Send className="w-4 h-4" />
                     </button>
                   </form>
                 </div>
               )}
+            </div>
+          )}
+
+          {profileSaved && tab === 'feed' && (
+            <div className="p-4 space-y-4">
+              <h2 className="text-lg font-bold">Daily Photo Feed</h2>
+
+              <form onSubmit={handleCreatePost} className="bg-slate-800/80 border border-slate-700 rounded-2xl p-3 space-y-2.5">
+                <input
+                  type="text"
+                  value={postCaption}
+                  onChange={(e) => setPostCaption(e.target.value)}
+                  placeholder="Share today's vibe or caption..."
+                  maxLength={220}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-sm"
+                />
+                {postImage && (
+                  <div className="relative">
+                    <img src={postImage} alt="Post preview" className="w-full max-h-48 object-cover rounded-xl" />
+                    <button
+                      type="button"
+                      onClick={() => setPostImage(null)}
+                      className="absolute top-2 right-2 p-1 rounded-full bg-black/70 text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-violet-300 flex items-center gap-1.5 cursor-pointer">
+                    <ImageIcon className="w-4 h-4" />
+                    {postImage ? 'Change Photo' : 'Choose Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleImagePick(e, 'feed')}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={!postImage}
+                    className="text-xs bg-violet-600 disabled:opacity-50 px-4 py-1.5 rounded-full font-medium cursor-pointer"
+                  >
+                    Post
+                  </button>
+                </div>
+              </form>
+
+              {posts.length === 0 && (
+                <p className="text-sm text-slate-500 text-center mt-8">
+                  No daily photos yet. Be the first to post!
+                </p>
+              )}
+
+              {posts.map((post) => {
+                const liked = (post.likes || []).includes(myProfile.id);
+                return (
+                  <div key={post.id} className="bg-slate-800/80 border border-slate-700 rounded-2xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProfile(post.author)}
+                      className="w-full p-3 flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      {renderAvatar(post.author, 'w-9 h-9 text-lg')}
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{post.author?.nickname || 'Member'}</div>
+                        <div className="font-mono text-[10px] text-violet-300 truncate">{post.authorId}</div>
+                      </div>
+                    </button>
+                    <img
+                      src={post.image}
+                      alt={post.caption || 'Feed post'}
+                      onClick={() => setZoomedImage(post.image)}
+                      className="w-full max-h-64 object-cover cursor-zoom-in"
+                    />
+                    <div className="p-3 space-y-2">
+                      {post.caption && <p className="text-xs text-slate-200">{post.caption}</p>}
+                      <button
+                        type="button"
+                        onClick={() => socket?.emit('toggle_like_post', { postId: post.id })}
+                        className={`text-xs flex items-center gap-1.5 cursor-pointer ${
+                          liked ? 'text-rose-400' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+                        {(post.likes || []).length} Likes
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -929,7 +1048,7 @@ export default function App() {
               {UID_REGEX.test(normalizedQuery) && normalizedQuery !== myProfile.id && !exactIdMatch && (
                 <div className="bg-slate-800/70 border border-slate-700 rounded-2xl p-3 flex items-center justify-between gap-2">
                   <div className="text-xs text-slate-300">
-                    Direct ID <span className="font-mono text-violet-300">{normalizedQuery}</span> par request bhejein:
+                    Send request to <span className="font-mono text-violet-300">{normalizedQuery}</span>:
                   </div>
                   <button
                     type="button"
@@ -971,7 +1090,7 @@ export default function App() {
 
               {filteredUsers.length === 0 && (
                 <p className="text-sm text-slate-500 text-center mt-8">
-                  Koi matching user nahi mila.
+                  No matching users found.
                 </p>
               )}
 
@@ -980,14 +1099,17 @@ export default function App() {
                   key={u.id}
                   className="bg-slate-800/80 border border-slate-700 p-3 rounded-2xl flex items-start gap-3"
                 >
-                  {u.photo ? (
-                    <img src={u.photo} alt="" className="w-12 h-12 rounded-full object-cover shrink-0" />
-                  ) : (
-                    <div className="w-12 h-12 rounded-full bg-slate-700 flex items-center justify-center text-2xl shrink-0">
-                      {u.avatar}
-                    </div>
-                  )}
-                  <div className="flex-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProfile(u)}
+                    className="cursor-pointer shrink-0"
+                  >
+                    {renderAvatar(u, 'w-12 h-12 text-2xl')}
+                  </button>
+                  <div
+                    onClick={() => setSelectedProfile(u)}
+                    className="flex-1 min-w-0 cursor-pointer"
+                  >
                     <div className="font-semibold text-sm flex items-center gap-1.5">
                       <span className="truncate">{u.nickname}</span>
                       <span
@@ -1050,10 +1172,17 @@ export default function App() {
                   key={r.id}
                   className="bg-slate-800 border border-slate-700 p-3 rounded-2xl flex items-center gap-3"
                 >
-                  <div className="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center text-xl">
-                    {r.fromUser?.avatar || '✨'}
-                  </div>
-                  <div className="flex-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => r.fromUser && setSelectedProfile(r.fromUser)}
+                    className="cursor-pointer shrink-0"
+                  >
+                    {renderAvatar(r.fromUser, 'w-10 h-10 text-xl')}
+                  </button>
+                  <div
+                    onClick={() => r.fromUser && setSelectedProfile(r.fromUser)}
+                    className="flex-1 min-w-0 cursor-pointer"
+                  >
                     <div className="font-semibold text-sm">{r.fromUser?.nickname}</div>
                     <div className="font-mono text-[10px] text-violet-300">{r.from}</div>
                     <div className="text-xs text-slate-400 truncate">{r.fromUser?.bio}</div>
@@ -1106,17 +1235,7 @@ export default function App() {
                           className="flex-1 flex items-center gap-3 text-left cursor-pointer min-w-0"
                         >
                           <div className="relative">
-                            {f.photo ? (
-                              <img
-                                src={f.photo}
-                                alt=""
-                                className="w-11 h-11 rounded-full object-cover"
-                              />
-                            ) : (
-                              <div className="w-11 h-11 rounded-full bg-slate-700 flex items-center justify-center text-2xl">
-                                {f.avatar}
-                              </div>
-                            )}
+                            {renderAvatar(f, 'w-11 h-11 text-2xl')}
                             <span
                               className={`w-2.5 h-2.5 rounded-full absolute bottom-0 right-0 border border-slate-800 ${
                                 f.online ? 'bg-emerald-400' : 'bg-slate-500'
@@ -1137,6 +1256,14 @@ export default function App() {
                               {f.online ? 'Online' : formatLastSeen(f.lastSeen)}
                             </div>
                           </div>
+                        </button>
+                        <button
+                          type="button"
+                          title="View Profile"
+                          onClick={() => setSelectedProfile(f)}
+                          className="p-2 rounded-lg text-slate-400 hover:text-violet-300 hover:bg-slate-700/60 cursor-pointer"
+                        >
+                          <User className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
@@ -1172,17 +1299,23 @@ export default function App() {
                       >
                         ← Back
                       </button>
-                      <span className="text-xl">{activeFriend.avatar}</span>
-                      <div className="min-w-0">
-                        <div className="font-semibold text-sm truncate">{activeFriend.nickname}</div>
-                        <div className="text-[11px] text-emerald-400">
-                          {dmPartnerTyping
-                            ? 'typing...'
-                            : activeFriend.online
-                            ? 'Online'
-                            : formatLastSeen(activeFriend.lastSeen)}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProfile(activeFriend)}
+                        className="flex items-center gap-2 text-left cursor-pointer min-w-0"
+                      >
+                        <span className="text-xl">{activeFriend.avatar}</span>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm truncate">{activeFriend.nickname}</div>
+                          <div className="text-[11px] text-emerald-400">
+                            {dmPartnerTyping
+                              ? 'typing...'
+                              : activeFriend.online
+                              ? 'Online'
+                              : formatLastSeen(activeFriend.lastSeen)}
+                          </div>
                         </div>
-                      </div>
+                      </button>
                     </div>
                     <div className="flex items-center gap-1">
                       <button
@@ -1259,7 +1392,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSelectedImage(null)}
-                        className="text-red-400"
+                        className="text-red-400 cursor-pointer"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -1276,7 +1409,7 @@ export default function App() {
                         type="file"
                         accept="image/*"
                         className="hidden"
-                        onChange={(e) => handleImagePick(e, false)}
+                        onChange={(e) => handleImagePick(e, 'chat')}
                       />
                     </label>
                     <input
@@ -1305,9 +1438,10 @@ export default function App() {
         </div>
 
         {profileSaved && (
-          <div className="border-t border-slate-800 bg-slate-900 grid grid-cols-5 py-2 text-[10px]">
+          <div className="border-t border-slate-800 bg-slate-900 grid grid-cols-6 py-2 text-[10px]">
             {[
               { id: 'match', label: 'Match', icon: Sparkles },
+              { id: 'feed', label: 'Feed', icon: ImageIcon },
               { id: 'people', label: 'People', icon: Users },
               { id: 'requests', label: 'Requests', icon: Bell, badge: requests.length },
               { id: 'chats', label: 'Chats', icon: MessageCircle, badge: totalUnread },
@@ -1331,13 +1465,103 @@ export default function App() {
                   <Icon className="w-5 h-5" />
                   <span>{item.label}</span>
                   {item.badge > 0 && (
-                    <span className="absolute -top-1 right-3 bg-red-500 text-white text-[9px] w-4 h-4 rounded-full flex items-center justify-center">
+                    <span className="absolute -top-1 right-2 bg-red-500 text-white text-[9px] w-4 h-4 rounded-full flex items-center justify-center">
                       {item.badge}
                     </span>
                   )}
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {selectedProfile && (
+          <div
+            onClick={() => setSelectedProfile(null)}
+            className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between">
+                <div className="flex items-center gap-3">
+                  {renderAvatar(selectedProfile, 'w-16 h-16 text-3xl border-2 border-violet-500')}
+                  <div>
+                    <h3 className="text-lg font-bold">{selectedProfile.nickname || 'Member'}</h3>
+                    <div className="font-mono text-xs text-violet-300">{selectedProfile.id}</div>
+                    <div className="text-xs text-slate-400">
+                      {selectedProfile.online ? 'Online' : formatLastSeen(selectedProfile.lastSeen)}
+                      {(selectedProfile.age || selectedProfile.gender) &&
+                        ` • ${selectedProfile.age || ''} ${selectedProfile.gender || ''}`}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedProfile(null)}
+                  className="p-1.5 rounded-full bg-slate-800 text-slate-300 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-sm text-slate-300 bg-slate-800/70 rounded-2xl p-3">
+                {selectedProfile.bio || 'No bio yet.'}
+              </p>
+
+              {(selectedProfile.vibes || []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedProfile.vibes.map((v) => (
+                    <span
+                      key={v}
+                      className="text-xs px-2.5 py-1 rounded-full bg-violet-600/20 border border-violet-500/40 text-violet-200"
+                    >
+                      {v}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {selectedProfile.id && selectedProfile.id !== myProfile.id && (
+                <div className="flex gap-2">
+                  {isFriend(selectedProfile.id) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab('chats');
+                        openFriendChat(selectedProfile);
+                        setSelectedProfile(null);
+                      }}
+                      className="flex-1 py-2.5 rounded-xl bg-emerald-600 text-sm font-medium cursor-pointer"
+                    >
+                      Message
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        socket?.emit('send_friend_request', { toUserId: selectedProfile.id });
+                        setSelectedProfile(null);
+                      }}
+                      className="flex-1 py-2.5 rounded-xl bg-violet-600 text-sm font-medium cursor-pointer"
+                    >
+                      Add Friend
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      socket?.emit('block_user', { targetUserId: selectedProfile.id });
+                      setSelectedProfile(null);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-red-600/20 text-red-300 text-sm font-medium cursor-pointer"
+                  >
+                    Block
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
