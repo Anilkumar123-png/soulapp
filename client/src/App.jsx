@@ -1710,7 +1710,7 @@ export default function App() {
                 rows={3}
                 value={reportDetails}
                 onChange={(e) => setReportDetails(e.target.value)}
-                placeholder="Kya galat hua? Short details likho..."
+                placeholder="What went wrong? Write down the brief details..."
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm"
               />
 
