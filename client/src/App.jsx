@@ -374,6 +374,10 @@ export default function App() {
       setStatusMsg(`Friend request sent to ${toUserId}.`);
     });
 
+    newSocket.on('report_submitted', ({ targetUserId }) => {
+      setStatusMsg(`Report submitted for ${targetUserId}.`);
+    });
+
     newSocket.on('searching', () => {
       setMatchScreen('searching');
       setEndMessage('');
@@ -1052,16 +1056,27 @@ export default function App() {
                     />
                     <div className="p-3 space-y-2">
                       {post.caption && <p className="text-xs text-slate-200">{post.caption}</p>}
-                      <button
-                        type="button"
-                        onClick={() => socket?.emit('toggle_like_post', { postId: post.id })}
-                        className={`text-xs flex items-center gap-1.5 cursor-pointer ${
-                          liked ? 'text-rose-400' : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
-                        {(post.likes || []).length} Likes
-                      </button>
+                      <div className="flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => socket?.emit('toggle_like_post', { postId: post.id })}
+                          className={`text-xs flex items-center gap-1.5 cursor-pointer ${
+                            liked ? 'text-rose-400' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+                          {(post.likes || []).length} Likes
+                        </button>
+                        {post.authorId === myProfile.id && (
+                          <button
+                            type="button"
+                            onClick={() => socket?.emit('delete_post', { postId: post.id })}
+                            className="text-xs text-red-400 hover:underline cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1593,6 +1608,19 @@ export default function App() {
                       Add Friend
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      socket?.emit('report_user', {
+                        targetUserId: selectedProfile.id,
+                        reason: 'Reported from profile modal',
+                      });
+                      setSelectedProfile(null);
+                    }}
+                    className="px-3 py-2.5 rounded-xl bg-amber-600/20 text-amber-300 text-sm font-medium cursor-pointer"
+                  >
+                    Report
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
