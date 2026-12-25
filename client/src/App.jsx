@@ -24,6 +24,8 @@ import {
 
 const API_BASE = (import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000').replace(/\/$/, '');
 const SOCKET_URL = API_BASE;
+const CLOUDINARY_CLOUD_NAME = 'cieqvvzi';
+const CLOUDINARY_UPLOAD_PRESET = 'soulapp_preset';
 const AVATARS = ['😎', '🦊', '🐼', '🚀', '🎧', '🌙', '🔥', '✨'];
 const VIBE_TAGS = ['Music', 'Late Night', 'Anime', 'Gaming', 'Travel', 'Deep Talks', 'Movies', 'Memes'];
 const UID_REGEX = /^SOUL-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -193,6 +195,7 @@ export default function App() {
   const [socket, setSocket] = useState(null);
   const [connected, setConnected] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [tab, setTab] = useState('match');
 
@@ -517,29 +520,57 @@ export default function App() {
     }
   };
 
-  const handleImagePick = (e, mode = 'chat') => {
+  const handleImagePick = async (e, mode = 'chat') => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setStatusMsg('Please choose an image smaller than 2 MB.');
+    if (!file.type.startsWith('image/')) {
+      setStatusMsg('Please select a valid image file.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (mode === 'profile') {
-        setMyProfile((prev) => ({ ...prev, photo: reader.result }));
-      } else if (mode === 'feed') {
-        setPostImage(reader.result);
-      } else {
-        setSelectedImage(reader.result);
+    if (file.size > 5 * 1024 * 1024) {
+      setStatusMsg('Please choose an image smaller than 5 MB.');
+      return;
+    }
+
+    setUploadingPhoto(true);
+    setStatusMsg('Uploading photo...');
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+
+      const res = await fetch(
+        `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
+        {
+          method: 'POST',
+          body: formData,
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.secure_url) {
+        throw new Error(data.error?.message || 'Upload failed');
       }
-    };
-    reader.readAsDataURL(file);
+
+      if (mode === 'profile') {
+        setMyProfile((prev) => ({ ...prev, photo: data.secure_url }));
+      } else if (mode === 'feed') {
+        setPostImage(data.secure_url);
+      } else {
+        setSelectedImage(data.secure_url);
+      }
+      setStatusMsg('');
+    } catch (err) {
+      setStatusMsg(err.message || 'Photo upload failed. Check Cloudinary preset settings.');
+    } finally {
+      setUploadingPhoto(false);
+    }
   };
 
   const handleCreatePost = (e) => {
     e.preventDefault();
-    if (!postImage || !socket) return;
+    if (!postImage || !socket || uploadingPhoto) return;
     socket.emit('create_post', { caption: postCaption, image: postImage });
     setPostCaption('');
     setPostImage(null);
@@ -551,7 +582,7 @@ export default function App() {
 
   const handleSendMatchMessage = (e) => {
     e.preventDefault();
-    if ((!inputText.trim() && !selectedImage) || !roomId || !socket) return;
+    if ((!inputText.trim() && !selectedImage) || !roomId || !socket || uploadingPhoto) return;
     const msg = {
       id: Date.now(),
       text: inputText.trim(),
@@ -567,7 +598,7 @@ export default function App() {
 
   const handleSendDM = (e) => {
     e.preventDefault();
-    if ((!inputText.trim() && !selectedImage) || !activeFriend || !socket) return;
+    if ((!inputText.trim() && !selectedImage) || !activeFriend || !socket || uploadingPhoto) return;
     socket.emit('send_dm', {
       toUserId: activeFriend.id,
       text: inputText.trim(),
@@ -700,10 +731,11 @@ export default function App() {
               <div className="flex flex-col items-center gap-1.5">
                 {renderAvatar(myProfile, 'w-20 h-20 text-4xl border-2 border-violet-500')}
                 <label className="text-xs text-violet-400 cursor-pointer hover:underline">
-                  Upload Photo
+                  {uploadingPhoto ? 'Uploading...' : 'Upload Photo'}
                   <input
                     type="file"
                     accept="image/*"
+                    disabled={uploadingPhoto}
                     className="hidden"
                     onChange={(e) => handleImagePick(e, 'profile')}
                   />
@@ -785,10 +817,11 @@ export default function App() {
 
               <button
                 type="button"
+                disabled={uploadingPhoto}
                 onClick={handleSaveProfile}
-                className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 font-semibold cursor-pointer"
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 font-semibold cursor-pointer disabled:opacity-60"
               >
-                Save Profile
+                {uploadingPhoto ? 'Uploading photo...' : 'Save Profile'}
               </button>
             </div>
           )}
@@ -910,6 +943,7 @@ export default function App() {
                       <input
                         type="file"
                         accept="image/*"
+                        disabled={uploadingPhoto}
                         className="hidden"
                         onChange={(e) => handleImagePick(e, 'chat')}
                       />
@@ -929,7 +963,11 @@ export default function App() {
                       placeholder="Type a message..."
                       className="flex-1 bg-slate-800 rounded-full px-4 py-2 text-sm"
                     />
-                    <button type="submit" className="p-2.5 rounded-full bg-violet-600 cursor-pointer">
+                    <button
+                      type="submit"
+                      disabled={uploadingPhoto}
+                      className="p-2.5 rounded-full bg-violet-600 cursor-pointer disabled:opacity-60"
+                    >
                       <Send className="w-4 h-4" />
                     </button>
                   </form>
@@ -966,17 +1004,18 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <label className="text-xs text-violet-300 flex items-center gap-1.5 cursor-pointer">
                     <ImageIcon className="w-4 h-4" />
-                    {postImage ? 'Change Photo' : 'Choose Photo'}
+                    {uploadingPhoto ? 'Uploading...' : postImage ? 'Change Photo' : 'Choose Photo'}
                     <input
                       type="file"
                       accept="image/*"
+                      disabled={uploadingPhoto}
                       className="hidden"
                       onChange={(e) => handleImagePick(e, 'feed')}
                     />
                   </label>
                   <button
                     type="submit"
-                    disabled={!postImage}
+                    disabled={!postImage || uploadingPhoto}
                     className="text-xs bg-violet-600 disabled:opacity-50 px-4 py-1.5 rounded-full font-medium cursor-pointer"
                   >
                     Post
@@ -1408,6 +1447,7 @@ export default function App() {
                       <input
                         type="file"
                         accept="image/*"
+                        disabled={uploadingPhoto}
                         className="hidden"
                         onChange={(e) => handleImagePick(e, 'chat')}
                       />
@@ -1427,7 +1467,11 @@ export default function App() {
                       placeholder="Message your friend..."
                       className="flex-1 bg-slate-800 rounded-full px-4 py-2 text-sm"
                     />
-                    <button type="submit" className="p-2.5 rounded-full bg-violet-600 cursor-pointer">
+                    <button
+                      type="submit"
+                      disabled={uploadingPhoto}
+                      className="p-2.5 rounded-full bg-violet-600 cursor-pointer disabled:opacity-60"
+                    >
                       <Send className="w-4 h-4" />
                     </button>
                   </form>
