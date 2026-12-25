@@ -20,6 +20,9 @@ import {
   Copy,
   LogOut,
   Heart,
+  MoreVertical,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 
 const API_BASE = (import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000').replace(/\/$/, '');
@@ -42,20 +45,69 @@ function formatLastSeen(ts) {
 }
 
 function AuthScreen({ onAuthenticated }) {
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState('login'); // 'login' | 'signup' | 'forgot'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [nickname, setNickname] = useState('');
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState('Boy');
+
+  // Step 5: Account Recovery states
+  const [resetStep, setResetStep] = useState('request'); // 'request' | 'confirm'
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setInfoMsg('');
     setLoading(true);
+
     try {
+      if (mode === 'forgot') {
+        if (resetStep === 'request') {
+          const res = await fetch(`${API_BASE}/api/auth/forgot-password`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not send recovery code.');
+          setResetStep('confirm');
+          setInfoMsg(data.message || 'Recovery code sent to your email.');
+          return;
+        }
+
+        if (newPassword.length < 6) {
+          throw new Error('New password must be at least 6 characters.');
+        }
+        if (newPassword !== confirmPassword) {
+          throw new Error('Passwords do not match.');
+        }
+
+        const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, code: resetCode, newPassword }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Password reset failed.');
+
+        setMode('login');
+        setResetStep('request');
+        setResetCode('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setPassword('');
+        setInfoMsg(data.message || 'Password updated. Please log in.');
+        return;
+      }
+
       const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/signup';
       const payload =
         mode === 'login'
@@ -79,6 +131,30 @@ function AuthScreen({ onAuthenticated }) {
     }
   };
 
+  const handleResendVerification = async () => {
+    setError('');
+    setInfoMsg('');
+    if (!email.trim()) {
+      setError('Enter your email first to resend verification.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/resend-verification`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to resend verification.');
+      setInfoMsg(data.message || 'Verification email sent.');
+    } catch (err) {
+      setError(err.message || 'Could not resend verification.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-6 space-y-5">
@@ -89,35 +165,41 @@ function AuthScreen({ onAuthenticated }) {
         <p className="text-center text-xs text-slate-400">
           {mode === 'login'
             ? 'Sign in with your email and password to access your account.'
-            : 'Create your account with email, password, name, and date of birth.'}
+            : mode === 'signup'
+            ? 'Create your account with email, password, name, and date of birth.'
+            : 'Recover your account using a verification code sent to your email.'}
         </p>
 
-        <div className="grid grid-cols-2 gap-2 bg-slate-800 p-1 rounded-xl">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('login');
-              setError('');
-            }}
-            className={`py-2 rounded-lg text-sm font-medium cursor-pointer ${
-              mode === 'login' ? 'bg-violet-600 text-white' : 'text-slate-400'
-            }`}
-          >
-            Login
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('signup');
-              setError('');
-            }}
-            className={`py-2 rounded-lg text-sm font-medium cursor-pointer ${
-              mode === 'signup' ? 'bg-violet-600 text-white' : 'text-slate-400'
-            }`}
-          >
-            Sign Up
-          </button>
-        </div>
+        {mode !== 'forgot' && (
+          <div className="grid grid-cols-2 gap-2 bg-slate-800 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError('');
+                setInfoMsg('');
+              }}
+              className={`py-2 rounded-lg text-sm font-medium cursor-pointer ${
+                mode === 'login' ? 'bg-violet-600 text-white' : 'text-slate-400'
+              }`}
+            >
+              Login
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signup');
+                setError('');
+                setInfoMsg('');
+              }}
+              className={`py-2 rounded-lg text-sm font-medium cursor-pointer ${
+                mode === 'signup' ? 'bg-violet-600 text-white' : 'text-slate-400'
+              }`}
+            >
+              Sign Up
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <input
@@ -128,18 +210,30 @@ function AuthScreen({ onAuthenticated }) {
             placeholder="Email address"
             className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
           />
-          <input
-            type="password"
-            required
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password (min 6 chars)"
-            className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
-          />
+
+          {mode === 'login' && (
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Password (min 6 chars)"
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
+            />
+          )}
 
           {mode === 'signup' && (
             <>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Password (min 6 chars)"
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
+              />
               <input
                 type="text"
                 required
@@ -169,6 +263,43 @@ function AuthScreen({ onAuthenticated }) {
             </>
           )}
 
+          {mode === 'forgot' && resetStep === 'confirm' && (
+            <>
+              <input
+                type="text"
+                required
+                value={resetCode}
+                onChange={(e) => setResetCode(e.target.value)}
+                placeholder="Enter 6-digit reset code"
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm font-mono"
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="New password (min 6 chars)"
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Confirm new password"
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm"
+              />
+            </>
+          )}
+
+          {infoMsg && (
+            <div className="text-xs text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 rounded-xl px-3 py-2">
+              {infoMsg}
+            </div>
+          )}
+
           {error && (
             <div className="text-xs text-red-300 bg-red-500/15 border border-red-500/30 rounded-xl px-3 py-2">
               {error}
@@ -180,9 +311,56 @@ function AuthScreen({ onAuthenticated }) {
             disabled={loading}
             className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 font-semibold cursor-pointer disabled:opacity-60"
           >
-            {loading ? 'Please wait...' : mode === 'login' ? 'Login' : 'Create Account'}
+            {loading
+              ? 'Please wait...'
+              : mode === 'login'
+              ? 'Login'
+              : mode === 'signup'
+              ? 'Create Account'
+              : resetStep === 'request'
+              ? 'Send Reset Code'
+              : 'Reset Password'}
           </button>
         </form>
+
+        <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
+          {mode !== 'forgot' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('forgot');
+                  setResetStep('request');
+                  setError('');
+                  setInfoMsg('');
+                }}
+                className="text-violet-300 hover:underline cursor-pointer"
+              >
+                Forgot password?
+              </button>
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                className="hover:text-slate-200 hover:underline cursor-pointer"
+              >
+                Resend verification
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setResetStep('request');
+                setError('');
+                setInfoMsg('');
+              }}
+              className="text-violet-300 hover:underline cursor-pointer"
+            >
+              ← Back to Login
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -231,6 +409,12 @@ export default function App() {
   const [posts, setPosts] = useState([]);
   const [postCaption, setPostCaption] = useState('');
   const [postImage, setPostImage] = useState(null);
+
+  // Post 3-dot menu + Edit Caption modal (photo locked/readonly)
+  const [openPostMenuId, setOpenPostMenuId] = useState(null);
+  const [editingPost, setEditingPost] = useState(null);
+  const [editCaptionText, setEditCaptionText] = useState('');
+
   const [selectedProfile, setSelectedProfile] = useState(null);
   const [reportTarget, setReportTarget] = useState(null);
   const [reportReason, setReportReason] = useState('Harassment');
@@ -267,6 +451,8 @@ export default function App() {
     setActiveFriend(null);
     setSelectedProfile(null);
     setReportTarget(null);
+    setOpenPostMenuId(null);
+    setEditingPost(null);
     setFriends([]);
     setRequests([]);
     setDmMessages([]);
@@ -453,7 +639,6 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 relative overflow-hidden">
         <div className="absolute w-72 h-72 rounded-full bg-violet-600/20 blur-3xl pointer-events-none" />
-
         <div className="relative flex flex-col items-center gap-5">
           <div className="relative w-24 h-24 flex items-center justify-center">
             <div className="absolute inset-0 rounded-3xl border-2 border-violet-500/40 animate-ping" />
@@ -463,12 +648,10 @@ export default function App() {
               </div>
             </div>
           </div>
-
           <div className="text-center space-y-1">
             <h1 className="text-2xl font-bold tracking-tight">SoulApp</h1>
             <p className="text-xs text-slate-400">Syncing your profile & chats...</p>
           </div>
-
           <div className="w-44 h-1.5 bg-slate-800 rounded-full overflow-hidden">
             <div className="h-full w-1/2 bg-gradient-to-r from-violet-500 to-fuchsia-500 rounded-full animate-pulse" />
           </div>
@@ -582,6 +765,18 @@ export default function App() {
     socket.emit('create_post', { caption: postCaption, image: postImage });
     setPostCaption('');
     setPostImage(null);
+  };
+
+  const handleSaveEditedCaption = (e) => {
+    e.preventDefault();
+    if (!editingPost || !socket) return;
+    const cleanCaption = editCaptionText.trim().slice(0, 220);
+    socket.emit('edit_post', { postId: editingPost.id, caption: cleanCaption });
+    setPosts((prev) =>
+      prev.map((p) => (p.id === editingPost.id ? { ...p, caption: cleanCaption } : p))
+    );
+    setEditingPost(null);
+    setEditCaptionText('');
   };
 
   const handleFindMatch = () => {
@@ -986,7 +1181,7 @@ export default function App() {
 
           {profileSaved && tab === 'feed' && (
             <div className="p-4 space-y-4">
-              <h2 className="text-lg font-bold">Feed</h2>
+              <h2 className="text-lg font-bold">Daily Photo Feed</h2>
 
               <form onSubmit={handleCreatePost} className="bg-slate-800/80 border border-slate-700 rounded-2xl p-3 space-y-2.5">
                 <input
@@ -1039,19 +1234,66 @@ export default function App() {
 
               {posts.map((post) => {
                 const liked = (post.likes || []).includes(myProfile.id);
+                const isOwner = post.authorId === myProfile.id;
                 return (
-                  <div key={post.id} className="bg-slate-800/80 border border-slate-700 rounded-2xl overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedProfile(post.author)}
-                      className="w-full p-3 flex items-center gap-2.5 text-left cursor-pointer"
-                    >
-                      {renderAvatar(post.author, 'w-9 h-9 text-lg')}
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold truncate">{post.author?.nickname || 'Member'}</div>
-                        <div className="font-mono text-[10px] text-violet-300 truncate">{post.authorId}</div>
-                      </div>
-                    </button>
+                  <div key={post.id} className="bg-slate-800/80 border border-slate-700 rounded-2xl overflow-hidden relative">
+                    <div className="p-3 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProfile(post.author)}
+                        className="flex items-center gap-2.5 text-left cursor-pointer min-w-0"
+                      >
+                        {renderAvatar(post.author, 'w-9 h-9 text-lg')}
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold truncate">{post.author?.nickname || 'Member'}</div>
+                          <div className="font-mono text-[10px] text-violet-300 truncate">{post.authorId}</div>
+                        </div>
+                      </button>
+
+                      {isOwner && (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            aria-label="Post options"
+                            onClick={() =>
+                              setOpenPostMenuId((prev) => (prev === post.id ? null : post.id))
+                            }
+                            className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-700 cursor-pointer"
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+
+                          {openPostMenuId === post.id && (
+                            <div className="absolute right-0 mt-1 w-32 bg-slate-900 border border-slate-700 rounded-xl shadow-xl py-1 z-20">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPost(post);
+                                  setEditCaptionText(post.caption || '');
+                                  setOpenPostMenuId(null);
+                                }}
+                                className="w-full px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-violet-300" />
+                                Edit Text
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  socket?.emit('delete_post', { postId: post.id });
+                                  setOpenPostMenuId(null);
+                                }}
+                                className="w-full px-3 py-2 text-left text-xs text-red-400 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     <img
                       src={post.image}
                       alt={post.caption || 'Feed post'}
@@ -1071,37 +1313,26 @@ export default function App() {
                           <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
                           {(post.likes || []).length} Likes
                         </button>
-                        <div className="flex items-center gap-3">
-                          {post.authorId !== myProfile.id && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReportReason('NSFW Photo');
-                                setReportDetails('');
-                                setReportTarget({
-                                  user: post.author,
-                                  source: 'feed',
-                                  postId: post.id,
-                                  roomId: '',
-                                  evidenceText: post.caption || '',
-                                  evidenceImage: post.image || '',
-                                });
-                              }}
-                              className="text-xs text-amber-300 hover:underline cursor-pointer"
-                            >
-                              Report
-                            </button>
-                          )}
-                          {post.authorId === myProfile.id && (
-                            <button
-                              type="button"
-                              onClick={() => socket?.emit('delete_post', { postId: post.id })}
-                              className="text-xs text-red-400 hover:underline cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          )}
-                        </div>
+                        {!isOwner && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportReason('NSFW Photo');
+                              setReportDetails('');
+                              setReportTarget({
+                                user: post.author,
+                                source: 'feed',
+                                postId: post.id,
+                                roomId: '',
+                                evidenceText: post.caption || '',
+                                evidenceImage: post.image || '',
+                              });
+                            }}
+                            className="text-xs text-amber-300 hover:underline cursor-pointer"
+                          >
+                            Report
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1560,6 +1791,69 @@ export default function App() {
           </div>
         )}
 
+        {/* Edit Post Caption Modal (Photo locked/read-only) */}
+        {editingPost && (
+          <div
+            onClick={() => setEditingPost(null)}
+            className="fixed inset-0 bg-black/85 z-50 flex items-center justify-center p-4"
+          >
+            <form
+              onSubmit={handleSaveEditedCaption}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold">Edit Post Caption</h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingPost(null)}
+                  className="p-1.5 rounded-full bg-slate-800 text-slate-300 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {editingPost.image && (
+                <div className="space-y-1">
+                  <img
+                    src={editingPost.image}
+                    alt="Locked post photo"
+                    className="w-full max-h-40 object-cover rounded-xl border border-slate-700 opacity-90"
+                  />
+                  <div className="text-[11px] text-slate-400">
+                    Photo cannot be edited; only caption text can be updated.
+                  </div>
+                </div>
+              )}
+
+              <textarea
+                rows={3}
+                maxLength={220}
+                value={editCaptionText}
+                onChange={(e) => setEditCaptionText(e.target.value)}
+                placeholder="Update caption..."
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+              />
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPost(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 text-sm cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-semibold cursor-pointer"
+                >
+                  Save Text
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {selectedProfile && (
           <div
             onClick={() => setSelectedProfile(null)}
@@ -1710,7 +2004,7 @@ export default function App() {
                 rows={3}
                 value={reportDetails}
                 onChange={(e) => setReportDetails(e.target.value)}
-                placeholder="What went wrong? Write down the brief details..."
+                placeholder="Kya galat hua? Short details likho..."
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm"
               />
 
