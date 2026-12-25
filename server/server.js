@@ -66,11 +66,21 @@ const dmMessageSchema = new mongoose.Schema({
   createdAt: { type: Number, default: Date.now },
 });
 
+const postSchema = new mongoose.Schema({
+  id: { type: String, unique: true, index: true },
+  authorId: { type: String, index: true },
+  caption: { type: String, default: '' },
+  image: { type: String, required: true },
+  likes: { type: [String], default: [] },
+  createdAt: { type: Number, default: Date.now },
+});
+
 const UserModel = mongoose.model('SoulUser', userSchema);
 const FriendRequestModel = mongoose.model('SoulFriendRequest', friendRequestSchema);
 const FriendshipModel = mongoose.model('SoulFriendship', friendshipSchema);
 const BlockModel = mongoose.model('SoulBlock', blockSchema);
 const DmMessageModel = mongoose.model('SoulDmMessage', dmMessageSchema);
+const PostModel = mongoose.model('SoulPost', postSchema);
 
 let waitingQueue = [];
 const activeRooms = new Map();
@@ -80,6 +90,7 @@ const friendRequests = [];
 const friendships = new Set();
 const blockedPairs = new Set();
 const dmMessages = new Map();
+const posts = [];
 
 const MATCH_DURATION = 180;
 const UID_REGEX = /^SOUL-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -158,6 +169,25 @@ function isBlockedEitherWay(a, b) {
   return blockedPairs.has(`${a}|${b}`) || blockedPairs.has(`${b}|${a}`);
 }
 
+function isFriendPair(a, b) {
+  return friendships.has(getPairKey(a, b));
+}
+
+function serializePosts() {
+  return posts
+    .slice()
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 100)
+    .map((p) => ({
+      ...p,
+      author: sanitizeUser(users.get(p.authorId)) || {
+        id: p.authorId,
+        nickname: 'Member',
+        avatar: '✨',
+      },
+    }));
+}
+
 async function hydrateFromMongo() {
   if (!MONGODB_URI) return;
   try {
@@ -165,12 +195,13 @@ async function hydrateFromMongo() {
     dbReady = true;
     console.log('MongoDB connected');
 
-    const [dbUsers, dbReqs, dbFriends, dbBlocks, dbDms] = await Promise.all([
-      UserModel.find({}).lean(),
+    const [dbUsers, dbReqs, dbFriends, dbBlocks, dbDms, dbPosts] = await Promise.all([
+      UserModel.find({ email: { $exists: true, $ne: '' } }).lean(),
       FriendRequestModel.find({}).lean(),
       FriendshipModel.find({}).lean(),
       BlockModel.find({}).lean(),
       DmMessageModel.find({}).sort({ createdAt: 1 }).lean(),
+      PostModel.find({}).sort({ createdAt: -1 }).limit(100).lean(),
     ]);
 
     dbUsers.forEach((u) => {
@@ -183,6 +214,8 @@ async function hydrateFromMongo() {
       if (!dmMessages.has(m.pairKey)) dmMessages.set(m.pairKey, []);
       dmMessages.get(m.pairKey).push(m);
     });
+    posts.length = 0;
+    posts.push(...dbPosts);
   } catch (err) {
     console.error('MongoDB connection failed, using memory fallback:', err.message);
     dbReady = false;
@@ -261,11 +294,22 @@ function emitSocialState(userId) {
 }
 
 function broadcastUsers() {
-  io.emit('users_updated', Array.from(users.values()).map(sanitizeUser));
+  const list = Array.from(users.values())
+    .filter((u) => Boolean(u.email))
+    .map(sanitizeUser);
+  io.emit('users_updated', list);
 }
 
 function clearUserFromQueue(socketId) {
   waitingQueue = waitingQueue.filter((user) => user.socketId !== socketId);
+}
+
+function pruneQueueForUser(userId) {
+  waitingQueue = waitingQueue.filter((entry) => {
+    if (entry.userId === userId) return false;
+    const sock = io.sockets.sockets.get(entry.socketId);
+    return Boolean(sock);
+  });
 }
 
 function endRoom(roomId, reason = 'ended') {
@@ -288,13 +332,13 @@ app.post('/api/auth/signup', async (req, res) => {
     const dob = String(req.body?.dob || '').trim();
     const gender = String(req.body?.gender || '').trim();
 
-    if (!email || !email.includes('@')) return res.status(400).json({ error: 'Valid Gmail/email chahiye' });
-    if (password.length < 6) return res.status(400).json({ error: 'Password kam se kam 6 characters ka ho' });
-    if (!nickname) return res.status(400).json({ error: 'Naam zaroori hai' });
-    if (!dob) return res.status(400).json({ error: 'DOB zaroori hai' });
+    if (!email || !email.includes('@')) return res.status(400).json({ error: 'Please enter a valid email address.' });
+    if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    if (!nickname) return res.status(400).json({ error: 'Name is required.' });
+    if (!dob) return res.status(400).json({ error: 'Date of birth is required.' });
 
     const existing = Array.from(users.values()).find((u) => u.email === email);
-    if (existing) return res.status(409).json({ error: 'Ye Gmail pehle se registered hai, Login karo' });
+    if (existing) return res.status(409).json({ error: 'This email is already registered. Please log in.' });
 
     const newUser = {
       id: generateUniqueUserId(),
@@ -330,7 +374,7 @@ app.post('/api/auth/login', async (req, res) => {
     const found = Array.from(users.values()).find((u) => u.email === email);
 
     if (!found || !verifyPassword(password, found.passwordHash)) {
-      return res.status(401).json({ error: 'Gmail ya password galat hai' });
+      return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
     found.lastSeen = Date.now();
@@ -350,7 +394,7 @@ app.get('/api/auth/me', (req, res) => {
   if (!payload?.userId) return res.status(401).json({ error: 'Unauthorized' });
 
   const found = users.get(payload.userId);
-  if (!found) return res.status(404).json({ error: 'User nahi mila' });
+  if (!found || !found.email) return res.status(404).json({ error: 'User not found' });
 
   return res.json({ user: sanitizeUser(found) });
 });
@@ -387,6 +431,7 @@ io.on('connection', (socket) => {
     await persistUser(cleanProfile);
 
     socket.emit('profile_saved', sanitizeUser(cleanProfile));
+    socket.emit('feed_updated', serializePosts());
     emitSocialState(userId);
     broadcastUsers();
   });
@@ -396,9 +441,15 @@ io.on('connection', (socket) => {
     const me = users.get(userId);
     if (!me) return;
 
-    clearUserFromQueue(socket.id);
+    const alreadyInQueue = waitingQueue.some((w) => w.userId === userId && w.socketId === socket.id);
+    pruneQueueForUser(userId);
+
     const candidateIdx = waitingQueue.findIndex(
-      (w) => w.socketId !== socket.id && !isBlockedEitherWay(userId, w.userId)
+      (w) =>
+        w.socketId !== socket.id &&
+        w.userId !== userId &&
+        !isBlockedEitherWay(userId, w.userId) &&
+        !isFriendPair(userId, w.userId)
     );
 
     if (candidateIdx !== -1) {
@@ -428,7 +479,7 @@ io.on('connection', (socket) => {
       activeRooms.set(roomId, { users: [socket.id, partner.socketId], timer, timeLeft });
     } else {
       waitingQueue.push({ socketId: socket.id, userId });
-      socket.emit('searching');
+      if (!alreadyInQueue) socket.emit('searching');
     }
   });
 
@@ -454,6 +505,41 @@ io.on('connection', (socket) => {
 
   socket.on('leave_match', ({ roomId }) => {
     endRoom(roomId, 'partner_left');
+  });
+
+  socket.on('create_post', async ({ caption, image }) => {
+    const userId = socketToUser.get(socket.id);
+    if (!userId || !image) return;
+
+    const post = {
+      id: `post_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      authorId: userId,
+      caption: String(caption || '').trim().slice(0, 220),
+      image,
+      likes: [],
+      createdAt: Date.now(),
+    };
+
+    posts.unshift(post);
+    if (dbReady) {
+      await PostModel.updateOne({ id: post.id }, { $set: post }, { upsert: true }).catch(() => {});
+    }
+    io.emit('feed_updated', serializePosts());
+  });
+
+  socket.on('toggle_like_post', async ({ postId }) => {
+    const userId = socketToUser.get(socket.id);
+    const post = posts.find((p) => p.id === postId);
+    if (!userId || !post) return;
+
+    const idx = post.likes.indexOf(userId);
+    if (idx === -1) post.likes.push(userId);
+    else post.likes.splice(idx, 1);
+
+    if (dbReady) {
+      await PostModel.updateOne({ id: post.id }, { $set: { likes: post.likes } }).catch(() => {});
+    }
+    io.emit('feed_updated', serializePosts());
   });
 
   socket.on('send_friend_request', async ({ toUserId }) => {
