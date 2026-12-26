@@ -687,6 +687,8 @@ export default function App() {
       socketRef.current = null;
     };
 
+  }, [authToken, authChecked]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [matchMessages, dmMessages, partnerTyping, dmPartnerTyping]);
