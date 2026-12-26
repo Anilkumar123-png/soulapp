@@ -28,11 +28,15 @@ import {
 const RENDER_BACKEND_URL = 'https://soulapp.onrender.com';
 
 function resolveBackendUrl() {
+  const isNative =
     typeof window !== 'undefined' &&
     (Boolean(window.Capacitor?.isNativePlatform?.()) ||
       window.location?.protocol === 'capacitor:' ||
       window.location?.protocol === 'ionic:');
 
+  if (isNative) {
+    return RENDER_BACKEND_URL;
+  }
 
   if (
     typeof window !== 'undefined' &&
@@ -42,7 +46,6 @@ function resolveBackendUrl() {
   }
   return RENDER_BACKEND_URL;
 }
-
 const API_BASE = resolveBackendUrl();
 const SOCKET_URL = API_BASE;
 const CLOUDINARY_CLOUD_NAME = 'cieqvvzi';
