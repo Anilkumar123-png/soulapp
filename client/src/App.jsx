@@ -409,7 +409,6 @@ export default function App() {
     vibes: [],
   });
   const myProfileRef = useRef(myProfile);
-  const socketRef = useRef(null);
   const [profileSaved, setProfileSaved] = useState(false);
 
   const [matchScreen, setMatchScreen] = useState('home');
