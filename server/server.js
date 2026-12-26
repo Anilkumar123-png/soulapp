@@ -7,6 +7,15 @@ const mongoose = require('mongoose');
 
 const app = express();
 
+const defaultOrigins = [
+  'https://soulapp-nine.vercel.app',
+  'capacitor://localhost',
+  'http://localhost',
+  'https://localhost',
+  'http://localhost:5173',
+  'http://localhost:3000',
+];
+const envOrigins = (process.env.ALLOWED_ORIGINS || '')
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
