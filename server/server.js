@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 
 const app = express();
 
+<<<<<<< HEAD
 const defaultOrigins = [
   'https://soulapp-nine.vercel.app',
   'capacitor://localhost',
@@ -17,6 +18,12 @@ const defaultOrigins = [
 ];
 
 const envOrigins = (process.env.ALLOWED_ORIGINS || '')
+=======
+const allowedOrigins = (
+  process.env.ALLOWED_ORIGINS ||
+  'https://soulapp-nine.vercel.app,http://localhost:5173,http://localhost:3000,capacitor://localhost,ionic://localhost'
+)
+>>>>>>> e3942de (Update SoulApp code)
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
@@ -453,6 +460,16 @@ function emitSocialState(userId) {
   io.to(u.socketId).emit('unread_counts', getUnreadCountsFor(userId));
 }
 
+function emitNotification(userId, payload) {
+  const u = users.get(userId);
+  if (!u || !u.socketId) return;
+  io.to(u.socketId).emit('notification', {
+    id: `${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    ...payload,
+  });
+}
+
 function broadcastUsers() {
   const list = Array.from(users.values())
     .filter((u) => Boolean(u.email))
@@ -853,13 +870,22 @@ io.on('connection', (socket) => {
     if (!userId || !post) return;
 
     const idx = post.likes.indexOf(userId);
-    if (idx === -1) post.likes.push(userId);
+    const addedLike = idx === -1;
+    if (addedLike) post.likes.push(userId);
     else post.likes.splice(idx, 1);
 
     if (dbReady) {
       await PostModel.updateOne({ id: post.id }, { $set: { likes: post.likes } }).catch(() => {});
     }
     io.emit('feed_updated', serializePosts());
+
+    if (addedLike && post.authorId !== userId) {
+      const actor = users.get(userId);
+      emitNotification(post.authorId, {
+        type: 'like',
+        text: `${actor?.nickname || userId} liked your photo`,
+      });
+    }
   });
 
   socket.on('delete_post', async ({ postId }) => {
@@ -949,6 +975,12 @@ io.on('connection', (socket) => {
       friendships.add(pairKey);
       await persistFriendship(pairKey, true);
       emitSocialState(reqObj.from);
+
+      const accepter = users.get(userId);
+      emitNotification(reqObj.from, {
+        type: 'request_accepted',
+        text: `${accepter?.nickname || userId} accepted your friend request`,
+      });
     }
     emitSocialState(userId);
   });
@@ -961,6 +993,12 @@ io.on('connection', (socket) => {
     await persistFriendship(pairKey, false);
     emitSocialState(userId);
     emitSocialState(friendId);
+
+    const remover = users.get(userId);
+    emitNotification(friendId, {
+      type: 'friend_removed',
+      text: `${remover?.nickname || userId} removed you from friends`,
+    });
   });
 
   socket.on('block_user', async ({ targetUserId }) => {

@@ -1,0 +1,9 @@
+﻿{
+  "appId": "com.soulapp.social",
+  "appName": "SoulApp",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  }
+}
