@@ -28,36 +28,11 @@ import {
 const RENDER_BACKEND_URL = 'https://soulapp.onrender.com';
 
 function resolveBackendUrl() {
-<<<<<<< HEAD
-  const isCapacitorNative =
-=======
-  const isNative =
->>>>>>> e3942de (Update SoulApp code)
     typeof window !== 'undefined' &&
     (Boolean(window.Capacitor?.isNativePlatform?.()) ||
       window.location?.protocol === 'capacitor:' ||
       window.location?.protocol === 'ionic:');
 
-<<<<<<< HEAD
-  if (isCapacitorNative) {
-    return RENDER_BACKEND_URL;
-  }
-
-  const envUrl = (
-    import.meta.env.VITE_API_URL ||
-    import.meta.env.VITE_SOCKET_URL ||
-    ''
-  ).trim();
-
-  if (envUrl) {
-    return envUrl.replace(/\/$/, '');
-  }
-=======
-  if (isNative) return RENDER_BACKEND_URL;
-
-  const envUrl = (import.meta.env.VITE_SOCKET_URL || '').trim();
-  if (envUrl) return envUrl.replace(/\/$/, '');
->>>>>>> e3942de (Update SoulApp code)
 
   if (
     typeof window !== 'undefined' &&
@@ -65,10 +40,6 @@ function resolveBackendUrl() {
   ) {
     return 'http://localhost:5000';
   }
-<<<<<<< HEAD
-
-=======
->>>>>>> e3942de (Update SoulApp code)
   return RENDER_BACKEND_URL;
 }
 
@@ -715,11 +686,6 @@ export default function App() {
       newSocket.disconnect();
       socketRef.current = null;
     };
-<<<<<<< HEAD
-  }, [authToken, authChecked, handleLogout]);
-=======
-  }, [authToken, authChecked, handleLogout, addNotification]);
->>>>>>> e3942de (Update SoulApp code)
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
