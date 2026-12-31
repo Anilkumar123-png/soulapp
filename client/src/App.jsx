@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
+import { Analytics } from '@vercel/analytics/react';
 import {
   Send,
   Sparkles,
@@ -2005,6 +2006,7 @@ export default function App() {
             />
           </div>
         )}
+        <Analytics />
       </div>
     </div>
   );
